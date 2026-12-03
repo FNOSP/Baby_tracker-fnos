@@ -132,8 +132,8 @@ Actions Secrets，并在打包后检查 `META-INF/signature.json`、
 推送 `v*` 标签后，[release.yml](.github/workflows/release.yml) 会自动构建、测试并发布 FPK：
 
 ```bash
-git tag v1.9.0
-git push origin v1.9.0
+git tag v1.9.1
+git push origin v1.9.1
 ```
 
 标签版本必须与 `packaging/baby-tracker/manifest` 中的 `version` 一致。
