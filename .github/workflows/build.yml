@@ -9,8 +9,7 @@ on:
       - main
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: build-fpk-${{ github.workflow }}-${{ github.ref }}
@@ -21,19 +20,24 @@ jobs:
     name: Build FPK artifact
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout source
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.4.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Install build dependencies
         run: |
+          set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y jq curl
 
@@ -41,7 +45,7 @@ jobs:
         run: ./scripts/test.sh
 
       - name: Build FPK
-        run: ./scripts/build.sh
+        run: ./scripts/build.sh --nosign
 
       - name: Prepare workflow artifact
         id: package
@@ -75,7 +79,7 @@ jobs:
           ls -lh dist
 
       - name: Upload FPK artifact
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604a8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: ${{ steps.package.outputs.artifact_name }}
           path: |

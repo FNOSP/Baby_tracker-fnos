@@ -116,6 +116,19 @@ cd Baby_tracker-fnos
 
 安装包生成到 `dist/baby-tracker.fpk`，其中同时包含 linux/amd64 与 linux/arm64 Go 二进制，启动时由 fnOS 启动脚本按 CPU 架构选择。
 
+正式签名包使用飞牛开发者证书。私钥和证书只保存在本机或 GitHub Actions Secrets 中，不提交到仓库：
+
+```bash
+export FNOS_SIGNING_KEY=/absolute/path/to/developer.key
+export FNOS_SIGNING_CERT=/absolute/path/to/developer.crt
+./scripts/build.sh --require-signing
+```
+
+Release 工作流使用 `FNOS_SIGNING_KEY_BASE64` 与 `FNOS_SIGNING_CERT_BASE64` 两个
+Actions Secrets，并在打包后检查 `META-INF/signature.json`、
+`META-INF/checksums.json` 和 `META-INF/developer.crt`。普通构建使用
+`./scripts/build.sh --nosign`，生成的 FPK 仅用于本地测试。
+
 推送 `v*` 标签后，[release.yml](.github/workflows/release.yml) 会自动构建、测试并发布 FPK：
 
 ```bash

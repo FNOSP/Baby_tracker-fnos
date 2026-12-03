@@ -10,8 +10,10 @@ SERVER_DIR="${PACK_DIR}/app/server"
 BIN_DIR="${SERVER_DIR}/bin"
 TOOLS_DIR="${ROOT_DIR}/tools"
 DIST_DIR="${ROOT_DIR}/dist"
-FNPACK_VERSION="1.2.3"
+FNPACK_VERSION="1.3.3"
 REPO_URL="https://github.com/FNOSP/Baby_tracker-fnos.git"
+SIGNING_MODE="unsigned"
+FNPACK_ARGS=()
 
 log() {
     printf '[build] %s\n' "$1"
@@ -22,9 +24,60 @@ die() {
     exit 1
 }
 
+fnpack_supports_signing() {
+    local binary="$1" root_help import_help build_help
+    root_help="$("${binary}" --help 2>&1 || true)"
+    import_help="$("${binary}" cert import --help 2>&1 || true)"
+    build_help="$("${binary}" build --help 2>&1 || true)"
+
+    grep -Eq '^[[:space:]]+cert[[:space:]]' <<<"${root_help}" \
+        && grep -Fq -- '-key' <<<"${import_help}" \
+        && grep -Fq -- '-crt' <<<"${import_help}" \
+        && grep -Fq -- '--key' <<<"${build_help}" \
+        && grep -Fq -- '--cert' <<<"${build_help}" \
+        && grep -Fq -- '--nosign' <<<"${build_help}"
+}
+
+configure_signing() {
+    local require_signing="$1"
+    local key="${FNOS_SIGNING_KEY:-}"
+    local cert="${FNOS_SIGNING_CERT:-}"
+
+    if [ -n "${key}" ] && [ -n "${cert}" ]; then
+        [ -r "${key}" ] || die "FNOS_SIGNING_KEY is not readable: ${key}"
+        [ -r "${cert}" ] || die "FNOS_SIGNING_CERT is not readable: ${cert}"
+        FNPACK_ARGS+=(--key "${key}" --cert "${cert}")
+        SIGNING_MODE="signed"
+        return 0
+    fi
+
+    if [ -n "${key}" ] || [ -n "${cert}" ]; then
+        die "FNOS_SIGNING_KEY and FNOS_SIGNING_CERT must be provided together."
+    fi
+
+    [ "${require_signing}" != "true" ] \
+        || die "Signing is required, but no developer certificate files were provided."
+    FNPACK_ARGS+=(--nosign)
+}
+
+verify_signed_package() {
+    local package="$1" entries
+    entries="$(tar -tf "${package}")"
+    for signature_file in \
+        META-INF/signature.json \
+        META-INF/checksums.json \
+        META-INF/developer.crt; do
+        grep -Fxq "${signature_file}" <<<"${entries}" \
+            || die "Signed package is missing ${signature_file}."
+    done
+}
+
 ensure_fnpack() {
+    local fnpack_bin
     if [ -n "${FNPACK_BIN:-}" ]; then
         [ -x "${FNPACK_BIN}" ] || die "FNPACK_BIN is not executable: ${FNPACK_BIN}"
+        fnpack_supports_signing "${FNPACK_BIN}" \
+            || die "FNPACK_BIN must be fnpack ${FNPACK_VERSION} or newer with signing support."
         printf '%s' "${FNPACK_BIN}"
         return 0
     fi
@@ -49,6 +102,8 @@ ensure_fnpack() {
         curl -fL --retry 3 "${url}" -o "${target}"
         chmod +x "${target}"
     fi
+    fnpack_supports_signing "${target}" \
+        || die "${target} does not support application signing; expected fnpack ${FNPACK_VERSION}."
     printf '%s' "${target}"
 }
 
@@ -200,7 +255,22 @@ validate_package() {
 }
 
 main() {
-    local fnpack_bin commit
+    local fnpack_bin commit require_signing="${FNOS_REQUIRE_SIGNATURE:-false}" target
+    case "${1:-}" in
+        --nosign)
+            require_signing="false"
+            ;;
+        --require-signing)
+            require_signing="true"
+            ;;
+        "")
+            ;;
+        *)
+            die "Usage: $0 [--nosign | --require-signing]"
+            ;;
+    esac
+
+    configure_signing "${require_signing}"
     fnpack_bin="$(ensure_fnpack)"
     stage_payload
     build_binaries
@@ -213,11 +283,12 @@ main() {
         printf 'commit=%s\n' "${commit}"
         printf 'built_at=%s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
         printf 'fnpack_version=%s\n' "${FNPACK_VERSION}"
+        printf 'signing=%s\n' "${SIGNING_MODE}"
         printf 'runtime=go\n'
     } > "${DIST_DIR}/SOURCE_INFO.txt"
 
-    log "Building FPK with fnpack"
-    (cd "${ROOT_DIR}" && "${fnpack_bin}" build --directory "${PACK_DIR}")
+    log "Building ${SIGNING_MODE} FPK with fnpack"
+    (cd "${ROOT_DIR}" && "${fnpack_bin}" build --directory "${PACK_DIR}" "${FNPACK_ARGS[@]}")
     rm -f "${ROOT_DIR}/app.tgz"
 
     local generated
@@ -226,8 +297,12 @@ main() {
         generated="$(find "${ROOT_DIR}/packaging" -maxdepth 1 -type f -name 'baby-tracker*.fpk' -print -quit)"
     fi
     [ -n "${generated}" ] || die "fnpack completed but no FPK was found."
-    mv "${generated}" "${DIST_DIR}/baby-tracker.fpk"
-    log "Created ${DIST_DIR}/baby-tracker.fpk"
+    target="${DIST_DIR}/baby-tracker.fpk"
+    mv "${generated}" "${target}"
+    if [ "${SIGNING_MODE}" = "signed" ]; then
+        verify_signed_package "${target}"
+    fi
+    log "Created ${target} (${SIGNING_MODE})"
 }
 
 main "$@"
