@@ -79,7 +79,7 @@ jobs:
           ls -lh dist
 
       - name: Upload FPK artifact
-        uses: actions/upload-artifact@330a01c490aca151604a8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@v5 # v5.0.0
         with:
           name: ${{ steps.package.outputs.artifact_name }}
           path: |
