@@ -10,7 +10,7 @@ SERVER_DIR="${PACK_DIR}/app/server"
 BIN_DIR="${SERVER_DIR}/bin"
 TOOLS_DIR="${ROOT_DIR}/tools"
 DIST_DIR="${ROOT_DIR}/dist"
-FNPACK_VERSION="1.3.3"
+FNPACK_VERSION="1.3.4"
 REPO_URL="https://github.com/FNOSP/Baby_tracker-fnos.git"
 SIGNING_MODE="unsigned"
 FNPACK_ARGS=()
@@ -89,7 +89,7 @@ ensure_fnpack() {
     case "${os}:${arch}" in
         Darwin:arm64) name="fnpack-${FNPACK_VERSION}-darwin-arm64" ;;
         Darwin:x86_64) name="fnpack-${FNPACK_VERSION}-darwin-amd64" ;;
-        Linux:aarch64|Linux:arm64) name="fnpack-${FNPACK_VERSION}-linux-arm64" ;;
+        Linux:aarch64|Linux:arm64) name="fnpack-${FNPACK_VERSION}-linux-arm" ;;
         Linux:x86_64|Linux:amd64) name="fnpack-${FNPACK_VERSION}-linux-amd64" ;;
         *) die "Unsupported build host: ${os} ${arch}" ;;
     esac
