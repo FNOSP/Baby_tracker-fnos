@@ -37,6 +37,13 @@ function initVaccine() {
 }
 
 document.addEventListener('DOMContentLoaded', initVaccine);
+document.addEventListener('baby-tracker:baby-changed', () => {
+    if (document.querySelector('.growth-page')) initVaccine();
+});
+document.addEventListener('baby-tracker:preferences-changed', event => {
+    if (event.detail?.show_lunar === undefined) return;
+    if (document.getElementById('cal-grid')) renderCalendar();
+});
 
 // ── Tab 切换 ─────────────────────────────────────────────
 function switchTab(tab, options = {}) {
@@ -80,13 +87,6 @@ function updateGrowthTabChrome(tab, animateIndicator) {
         btn.classList.toggle('active', active);
         btn.setAttribute('aria-selected', String(active));
         btn.tabIndex = active ? 0 : -1;
-    });
-
-    document.querySelectorAll('[data-growth-action]').forEach(action => {
-        const active = action.dataset.growthAction === tab;
-        action.classList.toggle('is-active', active);
-        action.setAttribute('aria-hidden', String(!active));
-        action.toggleAttribute('inert', !active);
     });
 
     positionGrowthTabIndicator(animateIndicator);
@@ -257,7 +257,7 @@ function bindGrowthTabNavigation() {
 }
 
 async function loadVaccine({ paint = true } = {}) {
-    const request = _vaccineRequest || api('/api/vaccine/schedule');
+    const request = _vaccineRequest || api('/api/vaccines/schedule');
     _vaccineRequest = request;
     try {
         vaccineData = await request;
@@ -294,10 +294,6 @@ function paintVaccineError(message) {
 
 function paintVaccineData() {
     if (!vaccineData) return;
-    if (vaccineData.error && !vaccineData.overview) {
-        paintVaccineError(vaccineData.error);
-        return;
-    }
     renderOverview();
     _vaccineListRendered = false;
     if (_currentTab === 'vaccine') {
@@ -469,11 +465,12 @@ async function deleteVaccinePlan() {
     const isCustom = document.getElementById('pdm-custom').value === '1';
     if (!await showConfirm(`确定删除 ${name} 第${doseIndex}剂 的计划？`, { confirmText: '删除', danger: true })) return;
     try {
-        const url = isCustom ? '/api/vaccine/custom-plan' : '/api/vaccine/plan';
-        await api(url, {
-            method: 'DELETE',
-            body: JSON.stringify({ vaccine_name: name, dose_index: doseIndex })
+        const url = isCustom ? '/api/vaccines/custom-plans' : '/api/vaccines/plans';
+        const params = new URLSearchParams({
+            vaccine_name: name,
+            dose_index: String(doseIndex),
         });
+        await api(`${url}?${params}`, { method: 'DELETE' });
         showToast('已删除');
         closePlanDateModal();
         await loadVaccine();
@@ -491,8 +488,8 @@ async function savePlanDate() {
     const customDueDate = document.getElementById('pdm-date').value;
     if (!customDueDate) { showToast('请选择日期'); return; }
     try {
-        await api('/api/vaccine/plan-date', {
-            method: 'PUT',
+        await api('/api/vaccines/plans', {
+            method: 'PATCH',
             body: JSON.stringify({ vaccine_name: name, dose_index: doseIndex, custom_due_date: customDueDate })
         });
         showToast('计划日期已更新');
@@ -535,11 +532,11 @@ async function saveVaccineRecord() {
     const vaccinatedDate = document.getElementById('vm-date').value || new Date().toISOString().slice(0, 10);
     const note = document.getElementById('vm-note').value;
     try {
-        await api('/api/vaccine/record', {
+        const data = await api('/api/vaccines/records', {
             method: 'POST',
             body: JSON.stringify({ vaccine_name: name, dose_index: doseIndex, vaccinated_date: vaccinatedDate, note })
         });
-        showToast(`${name} 第${doseIndex}剂 已记录`);
+        showToast(`${name} 第${doseIndex}剂 已记录${syncToastSuffix(data)}`);
         closeVaccineModal();
         await loadVaccine();
         // 提示下一次同项目接种时间
@@ -554,10 +551,11 @@ async function saveVaccineRecord() {
 
 async function deleteVaccineRecord(name, doseIndex) {
     try {
-        await api('/api/vaccine/record', {
-            method: 'DELETE',
-            body: JSON.stringify({ vaccine_name: name, dose_index: doseIndex })
+        const params = new URLSearchParams({
+            vaccine_name: name,
+            dose_index: String(doseIndex),
         });
+        await api(`/api/vaccines/records?${params}`, { method: 'DELETE' });
         showToast('已删除');
         loadVaccine();
     } catch (e) { showToast(e.message); }
@@ -589,7 +587,7 @@ async function updateVaccineRecord() {
     const note = document.getElementById('evm-note').value;
     if (!vaccinatedDate) { showToast('请选择日期'); return; }
     try {
-        await api('/api/vaccine/record', {
+        await api('/api/vaccines/records', {
             method: 'POST',
             body: JSON.stringify({ vaccine_name: name, dose_index: doseIndex, vaccinated_date: vaccinatedDate, note })
         });
@@ -604,10 +602,11 @@ async function deleteVaccineFromEdit() {
     const doseIndex = parseInt(document.getElementById('evm-dose').value);
     if (!await showConfirm(`确定删除 ${name} 第${doseIndex}剂 的接种记录？`, { confirmText: '删除', danger: true })) return;
     try {
-        await api('/api/vaccine/record', {
-            method: 'DELETE',
-            body: JSON.stringify({ vaccine_name: name, dose_index: doseIndex })
+        const params = new URLSearchParams({
+            vaccine_name: name,
+            dose_index: String(doseIndex),
         });
+        await api(`/api/vaccines/records?${params}`, { method: 'DELETE' });
         showToast('已删除');
         closeEditVaccineModal();
         await loadVaccine();
@@ -674,7 +673,7 @@ async function saveCustomVaccine() {
     });
     if (doses.length === 0) { showToast('请至少添加一剂'); return; }
     try {
-        await api('/api/vaccine/custom-plan', {
+        await api('/api/vaccines/custom-plans', {
             method: 'POST',
             body: JSON.stringify({ vaccine_name: name, doses })
         });
@@ -708,7 +707,7 @@ async function saveCustomHealth() {
     if (!label) { showToast('请输入随访名称'); return; }
     if (!completedDate) { showToast('请选择日期'); return; }
     try {
-        await api('/api/health/record', {
+        await api('/api/health-followups/records', {
             method: 'POST',
             body: JSON.stringify({ label, completed_date: completedDate, note })
         });
@@ -728,7 +727,7 @@ async function loadHealth() {
     if (_healthRequest) return _healthRequest;
     const request = (async () => {
         try {
-            healthData = await api('/api/health/schedule');
+            healthData = await api('/api/health-followups/schedule');
             renderHealthOverview();
             renderHealthList();
             _healthLoaded = true;
@@ -911,8 +910,8 @@ async function saveHealthPlanDate() {
     const customDueDate = document.getElementById('hpm-date').value;
     if (!customDueDate) { showToast('请选择日期'); return; }
     try {
-        await api('/api/health/plan-date', {
-            method: 'PUT',
+        await api('/api/health-followups/plans', {
+            method: 'PATCH',
             body: JSON.stringify({ label, custom_due_date: customDueDate })
         });
         showToast('计划日期已更新');
@@ -955,7 +954,7 @@ async function saveHealthRecord() {
     const note = document.getElementById('hrm-note').value;
     if (!completedDate) { showToast('请选择日期'); return; }
     try {
-        await api('/api/health/record', {
+        await api('/api/health-followups/records', {
             method: 'POST',
             body: JSON.stringify({ label, completed_date: completedDate, note })
         });
@@ -969,7 +968,7 @@ async function deleteHealthFromRecord() {
     const label = document.getElementById('hrm-label').value;
     if (!await showConfirm(`确定删除 ${label} 的随访记录？`, { confirmText: '删除', danger: true })) return;
     try {
-        await api(`/api/health/record?label=${encodeURIComponent(label)}`, { method: 'DELETE' });
+        await api(`/api/health-followups/records?label=${encodeURIComponent(label)}`, { method: 'DELETE' });
         showToast('已删除');
         closeHealthRecordModal();
         await loadHealth();
@@ -984,7 +983,7 @@ let _countdownRequest = null;
 
 async function fetchCountdownData() {
     if (_countdownRequest) return _countdownRequest;
-    const request = api('/api/countdowns');
+    const request = api('/api/countdowns?pageSize=200').then(apiItems);
     _countdownRequest = request;
     try {
         return await request;
@@ -1089,7 +1088,7 @@ async function saveCountdown() {
     try {
         if (id) {
             await api(`/api/countdowns/${id}`, {
-                method: 'PUT',
+                method: 'PATCH',
                 body: JSON.stringify({ title, target_date: targetDate, note })
             });
             showToast('已更新');
@@ -1182,14 +1181,14 @@ function scheduleVaccineSummary() {
 
 async function loadRecordDates() {
     try {
-        const dates = await api('/api/records/dates');
+        const dates = apiItems(await api('/api/records/dates?pageSize=200'));
         dates.forEach(d => recordDates.add(d));
     } catch (e) { /* ignore */ }
 }
 
 async function loadVaccineDates() {
     try {
-        const data = await api('/api/vaccine/dates');
+        const data = await api('/api/vaccines/dates');
         if (data.vaccinated) data.vaccinated.forEach(d => vaccineVaccinatedDates.add(d));
         if (data.overdue) data.overdue.forEach(d => vaccineOverdueDates.add(d));
         if (data.upcoming) data.upcoming.forEach(d => vaccineUpcomingDates.add(d));
@@ -1198,7 +1197,7 @@ async function loadVaccineDates() {
 
 async function loadHealthDates() {
     try {
-        const data = await api('/api/health/dates');
+        const data = await api('/api/health-followups/dates');
         if (data.completed) data.completed.forEach(d => healthCompletedDates.add(d));
         if (data.upcoming) data.upcoming.forEach(d => healthPlannedDates.add(d));
         if (data.overdue) data.overdue.forEach(d => healthPlannedDates.add(d));
@@ -1232,10 +1231,6 @@ function changeMonth(delta) {
 }
 
 function renderCalendar() {
-    const label = document.getElementById('cal-month-label');
-    if (!label) return;
-    label.textContent = `${calYear}年${calMonth + 1}月`;
-
     const grid = document.getElementById('cal-grid');
     if (!grid) return;
     const firstDay = new Date(calYear, calMonth, 1);
@@ -1251,6 +1246,12 @@ function renderCalendar() {
     }
     for (let d = 1; d <= daysInMonth; d++) {
         const dateStr = `${calYear}-${String(calMonth+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+        const lunar = window.AppPreferences?.showLunar
+            ? window.ThemeControls?.lunarDay?.(dateStr) || ''
+            : '';
+        const fullLunar = window.AppPreferences?.showLunar
+            ? window.ThemeControls?.lunarDate?.(dateStr) || ''
+            : '';
         const isToday = dateStr === today;
         const isSelected = dateStr === selectedDate;
         const hasRecord = recordDates.has(dateStr);
@@ -1278,7 +1279,16 @@ function renderCalendar() {
             dotsHtml += '</div>';
         }
 
-        html += `<div class="${cls}" onclick="selectDate('${dateStr}')">${d}${dotsHtml}</div>`;
+        html += `
+            <div class="${cls}" onclick="selectDate('${dateStr}')" role="button" tabindex="0"
+                aria-label="${calYear}年${calMonth + 1}月${d}日${fullLunar ? `，农历${esc(fullLunar)}` : ''}"
+                onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectDate('${dateStr}')}">
+                <span class="cal-day-copy">
+                    <span class="cal-day-number">${d}</span>
+                    ${lunar ? `<span class="cal-day-lunar">${esc(lunar)}</span>` : ''}
+                </span>
+                ${dotsHtml}
+            </div>`;
     }
     grid.innerHTML = html;
 }
@@ -1332,7 +1342,7 @@ async function loadRecords(dateStr) {
 
     if (currentFilter === 'all' || currentFilter === 'vaccine') {
         promises.push(
-            api(`/api/vaccine/day-records?date=${dateStr}`).catch(() => ({ vaccinated: [], planned: [] }))
+            api(`/api/vaccines/day-records?date=${dateStr}`).catch(() => ({ vaccinated: [], planned: [] }))
         );
     } else {
         promises.push(Promise.resolve({ vaccinated: [], planned: [] }));
@@ -1340,7 +1350,7 @@ async function loadRecords(dateStr) {
 
     if (currentFilter === 'all' || currentFilter === 'health') {
         promises.push(
-            api(`/api/health/day-records?date=${dateStr}`).catch(() => ({ completed: [], planned: [] }))
+            api(`/api/health-followups/day-records?date=${dateStr}`).catch(() => ({ completed: [], planned: [] }))
         );
     } else {
         promises.push(Promise.resolve({ completed: [], planned: [] }));
@@ -1349,7 +1359,7 @@ async function loadRecords(dateStr) {
     if (currentFilter === 'all' || (currentFilter !== 'vaccine' && currentFilter !== 'health' && currentFilter !== 'countdown')) {
         let url = `/api/records?date=${dateStr}`;
         if (currentFilter !== 'all' && currentFilter !== 'vaccine' && currentFilter !== 'health' && currentFilter !== 'countdown') url += `&type=${currentFilter}`;
-        promises.push(api(url).catch(() => []));
+        promises.push(api(url).then(apiItems).catch(() => []));
     } else {
         promises.push(Promise.resolve([]));
     }

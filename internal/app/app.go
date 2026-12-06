@@ -27,11 +27,19 @@ type App struct {
 	haMu     sync.Mutex
 	haStates map[int64]string
 	haTimers map[int64]*time.Timer
+
+	loginLimiter *loginRateLimiter
+
+	registrationLimiter *registrationRateLimiter
 }
 
 // New creates an application, opens the SQLite database, and applies migrations.
 func New(ctx context.Context, cfg Config) (*App, error) {
 	cfg.GatewayPrefix = normalizeGatewayPrefix(cfg.GatewayPrefix)
+	if cfg.InitialAdminPassword != "" && !isPasswordLengthValid(cfg.InitialAdminPassword) {
+		return nil, fmt.Errorf("initial administrator password must be between %d and %d characters",
+			minPasswordLength, maxPasswordLength)
+	}
 	dataDir, err := resolveDataDir(cfg.DataDir, cfg.LegacyDataDirs)
 	if err != nil {
 		return nil, err
@@ -59,13 +67,15 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		return nil, err
 	}
 	application := &App{
-		cfg:       cfg,
-		db:        db,
-		templates: pongo2.NewSet("baby-tracker", pongo2.MustNewLocalFileSystemLoader(templateDir)),
-		mux:       http.NewServeMux(),
-		logger:    slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})),
-		haStates:  make(map[int64]string),
-		haTimers:  make(map[int64]*time.Timer),
+		cfg:                 cfg,
+		db:                  db,
+		templates:           pongo2.NewSet("baby-tracker", pongo2.MustNewLocalFileSystemLoader(templateDir)),
+		mux:                 http.NewServeMux(),
+		logger:              slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})),
+		haStates:            make(map[int64]string),
+		haTimers:            make(map[int64]*time.Timer),
+		loginLimiter:        newLoginRateLimiter(),
+		registrationLimiter: newRegistrationRateLimiter(),
 	}
 	if err := application.initDatabase(ctx, newDatabase); err != nil {
 		_ = db.Close()
@@ -105,7 +115,7 @@ func (a *App) Close() error {
 
 // Handler returns the complete middleware and route stack.
 func (a *App) Handler() http.Handler {
-	return a.gatewayMiddleware(a.authMiddleware(a.mux))
+	return a.gatewayMiddleware(a.authMiddleware(a.apiContractMiddleware(a.mux)))
 }
 
 // ConnContext marks Unix domain socket connections so gateway headers are only

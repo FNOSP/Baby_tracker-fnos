@@ -23,13 +23,31 @@ type growthQueryer interface {
 }
 
 func (a *App) getGrowthLogs(w http.ResponseWriter, r *http.Request) {
-	rows, err := a.queryMaps(r.Context(),
-		"SELECT * FROM weight_logs ORDER BY recorded_date DESC, id DESC")
+	babyID, err := a.requestScopedBabyID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	page, pageSize, err := paginationParams(r)
+	if err != nil {
+		writeValidationError(w, err.Error(), nil)
+		return
+	}
+	total, err := a.countRows(r.Context(),
+		"SELECT COUNT(*) FROM weight_logs WHERE baby_id = ?", babyID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "加载成长记录失败")
 		return
 	}
-	writeJSON(w, http.StatusOK, rows)
+	rows, err := a.queryGrowthLogDTOs(r.Context(),
+		"SELECT "+growthLogSelectColumns+
+			" FROM weight_logs WHERE baby_id = ? ORDER BY recorded_date DESC, id DESC LIMIT ? OFFSET ?",
+		babyID, pageSize, pageOffset(page, pageSize))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "加载成长记录失败")
+		return
+	}
+	writePaginated(w, rows, total, page, pageSize)
 }
 
 func (a *App) addGrowthLog(w http.ResponseWriter, r *http.Request) {
@@ -38,58 +56,60 @@ func (a *App) addGrowthLog(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "请先登录")
 		return
 	}
-	var input map[string]any
-	if err := decodeJSON(w, r, &input); err != nil {
-		writeError(w, http.StatusBadRequest, "缺少必填字段")
-		return
-	}
-	weight, hasWeight, message := optionalGrowthValue(input, "weight", minGrowthWeight, maxGrowthWeight, "体重")
-	if message != "" {
-		writeError(w, http.StatusBadRequest, message)
-		return
-	}
-	height, hasHeight, message := optionalGrowthValue(input, "height", minGrowthHeight, maxGrowthHeight, "身高")
-	if message != "" {
-		writeError(w, http.StatusBadRequest, message)
-		return
-	}
-	recordedDate := strings.TrimSpace(stringValue(input["recorded_date"]))
-	if !hasWeight && !hasHeight {
-		writeError(w, http.StatusBadRequest, "请至少填写体重或身高")
-		return
-	}
-	if recordedDate == "" {
-		writeError(w, http.StatusBadRequest, "请选择日期")
-		return
-	}
-	if _, err := parseDate(recordedDate); err != nil {
-		writeError(w, http.StatusBadRequest, "日期格式无效")
-		return
-	}
-	tx, err := a.db.BeginTx(r.Context(), nil)
+	raw, err := readJSONBody(w, r, false)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "记录成长数据失败")
+		writeRequestDecodeError(w, err)
 		return
 	}
-	defer tx.Rollback()
-	result, err := tx.ExecContext(r.Context(),
-		"INSERT INTO weight_logs (baby_id, weight, height, recorded_date, note) VALUES (1, ?, ?, ?, ?)",
-		nullableGrowthValue(weight, hasWeight), nullableGrowthValue(height, hasHeight),
-		recordedDate, stringValue(input["note"]))
-	if err == nil {
-		err = updateBabyWeightFromLatest(r.Context(), tx)
+	var input growthCreateInput
+	if err := decodeJSONPayload(raw, &input); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式无效")
+		return
 	}
-	if err == nil {
-		err = tx.Commit()
-	}
+	values, err := normalizeGrowthInput(input)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "记录成长数据失败")
+		writeValidationError(w, err.Error(), nil)
 		return
 	}
-	id, _ := result.LastInsertId()
-	a.addLog(r.Context(), user, "记录成长数据", "growth_log", id,
-		growthLogLabel(weight, hasWeight, height, hasHeight, recordedDate))
-	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "message": "已记录"})
+	babyID, err := a.requestScopedBabyID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	a.runIdempotentJSON(w, r, raw, func(target http.ResponseWriter) {
+		tx, err := a.db.BeginTx(r.Context(), nil)
+		if err != nil {
+			writeError(target, http.StatusInternalServerError, "记录成长数据失败")
+			return
+		}
+		defer tx.Rollback()
+		result, err := tx.ExecContext(r.Context(),
+			"INSERT INTO weight_logs (baby_id, weight, height, recorded_date, note) VALUES (?, ?, ?, ?, ?)",
+			babyID, optionalFloatValue(values.Weight), optionalFloatValue(values.Height),
+			values.RecordedDate, values.Note)
+		if err == nil {
+			err = updateBabyWeightFromLatest(r.Context(), tx, babyID)
+		}
+		if err == nil {
+			err = tx.Commit()
+		}
+		if err != nil {
+			writeError(target, http.StatusInternalServerError, "记录成长数据失败")
+			return
+		}
+		id, _ := result.LastInsertId()
+		a.addLog(r.Context(), user, "记录成长数据", "growth_log", id,
+			growthValuesLogLabel(values))
+		created, err := a.growthLogDTOByID(r.Context(), id, babyID)
+		if err != nil {
+			writeError(target, http.StatusInternalServerError, "加载成长记录失败")
+			return
+		}
+		writeJSON(target, http.StatusCreated, map[string]any{
+			"message": "已记录",
+			"data":    created,
+		})
+	})
 }
 
 func (a *App) updateGrowthLog(w http.ResponseWriter, r *http.Request) {
@@ -98,35 +118,34 @@ func (a *App) updateGrowthLog(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "无权限")
 		return
 	}
-	var input map[string]any
+	babyID, err := a.requestScopedBabyID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	id, ok := requirePathID(w, r)
+	if !ok {
+		return
+	}
+	existing, err := a.growthLogDTOByID(r.Context(), id, babyID)
+	if isNoRows(err) {
+		writeError(w, http.StatusNotFound, "成长记录不存在")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "加载成长记录失败")
+		return
+	}
+	var input growthPatchInput
 	if err := decodeJSON(w, r, &input); err != nil {
-		writeError(w, http.StatusBadRequest, "请求格式无效")
+		writeRequestDecodeError(w, err)
 		return
 	}
-	weight, hasWeight, message := optionalGrowthValue(input, "weight", minGrowthWeight, maxGrowthWeight, "体重")
-	if message != "" {
-		writeError(w, http.StatusBadRequest, message)
+	values, err := applyGrowthPatch(existing, input)
+	if err != nil {
+		writeValidationError(w, err.Error(), nil)
 		return
 	}
-	height, hasHeight, message := optionalGrowthValue(input, "height", minGrowthHeight, maxGrowthHeight, "身高")
-	if message != "" {
-		writeError(w, http.StatusBadRequest, message)
-		return
-	}
-	recordedDate := strings.TrimSpace(stringValue(input["recorded_date"]))
-	if !hasWeight && !hasHeight {
-		writeError(w, http.StatusBadRequest, "请至少填写体重或身高")
-		return
-	}
-	if recordedDate == "" {
-		writeError(w, http.StatusBadRequest, "请选择日期")
-		return
-	}
-	if _, err := parseDate(recordedDate); err != nil {
-		writeError(w, http.StatusBadRequest, "日期格式无效")
-		return
-	}
-	id := pathID(r)
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "更新成长数据失败")
@@ -134,9 +153,9 @@ func (a *App) updateGrowthLog(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	result, err := tx.ExecContext(r.Context(),
-		"UPDATE weight_logs SET weight = ?, height = ?, recorded_date = ?, note = ? WHERE id = ?",
-		nullableGrowthValue(weight, hasWeight), nullableGrowthValue(height, hasHeight),
-		recordedDate, stringValue(input["note"]), id)
+		"UPDATE weight_logs SET weight = ?, height = ?, recorded_date = ?, note = ? WHERE id = ? AND baby_id = ?",
+		optionalFloatValue(values.Weight), optionalFloatValue(values.Height),
+		values.RecordedDate, values.Note, id, babyID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "更新成长数据失败")
 		return
@@ -145,7 +164,7 @@ func (a *App) updateGrowthLog(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "成长记录不存在")
 		return
 	}
-	if err := updateBabyWeightFromLatest(r.Context(), tx); err != nil {
+	if err := updateBabyWeightFromLatest(r.Context(), tx, babyID); err != nil {
 		writeError(w, http.StatusInternalServerError, "更新成长数据失败")
 		return
 	}
@@ -153,9 +172,13 @@ func (a *App) updateGrowthLog(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "更新成长数据失败")
 		return
 	}
-	a.addLog(r.Context(), user, "编辑成长数据", "growth_log", id,
-		growthLogLabel(weight, hasWeight, height, hasHeight, recordedDate))
-	writeJSON(w, http.StatusOK, map[string]any{"message": "已更新"})
+	a.addLog(r.Context(), user, "编辑成长数据", "growth_log", id, growthValuesLogLabel(values))
+	updated, err := a.growthLogDTOByID(r.Context(), id, babyID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "加载成长记录失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"message": "已更新", "data": updated})
 }
 
 func (a *App) deleteGrowthLog(w http.ResponseWriter, r *http.Request) {
@@ -164,14 +187,23 @@ func (a *App) deleteGrowthLog(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "仅管理员可删除")
 		return
 	}
-	id := pathID(r)
+	babyID, err := a.requestScopedBabyID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	id, ok := requirePathID(w, r)
+	if !ok {
+		return
+	}
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "删除成长数据失败")
 		return
 	}
 	defer tx.Rollback()
-	result, err := tx.ExecContext(r.Context(), "DELETE FROM weight_logs WHERE id = ?", id)
+	result, err := tx.ExecContext(r.Context(),
+		"DELETE FROM weight_logs WHERE id = ? AND baby_id = ?", id, babyID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "删除成长数据失败")
 		return
@@ -180,7 +212,7 @@ func (a *App) deleteGrowthLog(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "成长记录不存在")
 		return
 	}
-	if err := updateBabyWeightFromLatest(r.Context(), tx); err != nil {
+	if err := updateBabyWeightFromLatest(r.Context(), tx, babyID); err != nil {
 		writeError(w, http.StatusInternalServerError, "删除成长数据失败")
 		return
 	}
@@ -192,54 +224,53 @@ func (a *App) deleteGrowthLog(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"message": "已删除"})
 }
 
-func optionalGrowthValue(input map[string]any, key string, minValue, maxValue float64, label string) (float64, bool, string) {
-	raw, exists := input[key]
-	if !exists || raw == nil || strings.TrimSpace(stringValue(raw)) == "" {
-		return 0, false, ""
+func growthValuesLogLabel(values growthValues) string {
+	parts := make([]string, 0, 2)
+	if values.Weight != nil {
+		parts = append(parts, formatNumber(*values.Weight)+"kg")
 	}
-	value := floatValue(raw)
-	if value < minValue || value > maxValue {
-		return 0, false, fmt.Sprintf("%s需在 %s-%s 之间", label, formatNumber(minValue), formatNumber(maxValue))
+	if values.Height != nil {
+		parts = append(parts, formatNumber(*values.Height)+"cm")
 	}
-	return value, true, ""
-}
-
-func nullableGrowthValue(value float64, present bool) any {
-	if !present {
-		return nil
-	}
-	return value
+	return fmt.Sprintf("%s @ %s", strings.Join(parts, " / "), values.RecordedDate)
 }
 
 func growthLogLabel(weight float64, hasWeight bool, height float64, hasHeight bool, recordedDate string) string {
-	parts := make([]string, 0, 2)
+	values := growthValues{RecordedDate: recordedDate}
 	if hasWeight {
-		parts = append(parts, formatNumber(weight)+"kg")
+		values.Weight = &weight
 	}
 	if hasHeight {
-		parts = append(parts, formatNumber(height)+"cm")
+		values.Height = &height
 	}
-	return fmt.Sprintf("%s @ %s", strings.Join(parts, " / "), recordedDate)
+	return growthValuesLogLabel(values)
 }
 
-func updateBabyWeightFromLatest(ctx context.Context, queryer growthQueryer) error {
+func updateBabyWeightFromLatest(ctx context.Context, queryer growthQueryer, babyID int64) error {
 	var weight float64
 	err := queryer.QueryRowContext(ctx,
-		"SELECT weight FROM weight_logs WHERE weight IS NOT NULL ORDER BY recorded_date DESC, id DESC LIMIT 1").
-		Scan(&weight)
+		`SELECT weight FROM weight_logs
+		 WHERE baby_id = ? AND weight IS NOT NULL
+		 ORDER BY recorded_date DESC, id DESC LIMIT 1`, babyID).Scan(&weight)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("query latest weight: %w", err)
 	}
-	if _, err := queryer.ExecContext(ctx, "UPDATE babies SET weight = ? WHERE id = 1", weight); err != nil {
+	if _, err := queryer.ExecContext(ctx,
+		"UPDATE babies SET weight = ? WHERE id = ?", weight, babyID); err != nil {
 		return fmt.Errorf("update latest baby weight: %w", err)
 	}
 	return nil
 }
 
 func (a *App) getTrends(w http.ResponseWriter, r *http.Request) {
+	babyID, err := a.requestScopedBabyID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	days := queryInt(r, "days", 14)
 	if days < 1 {
 		days = 1
@@ -272,7 +303,6 @@ func (a *App) getTrends(w http.ResponseWriter, r *http.Request) {
 		feedData    []map[string]any
 		excreteData []map[string]any
 		foodData    []map[string]any
-		err         error
 	)
 	periodFormat := "%Y-%m-%d"
 	if mode == "month" {
@@ -288,33 +318,33 @@ func (a *App) getTrends(w http.ResponseWriter, r *http.Request) {
 		       COALESCE(SUM(amount), 0) AS total_ml,
 		       COUNT(*) AS feed_count
 		FROM records
-		WHERE type = 'feed' AND sub_type != 'solid_food'`
+		WHERE baby_id = ? AND type = 'feed' AND sub_type != 'solid_food'`
 	excreteQuery := `SELECT ` + periodExpr + ` AS period,
 		       SUM(CASE WHEN sub_type IN ('urine','both') THEN 1 ELSE 0 END) AS urine_count,
 		       SUM(CASE WHEN sub_type IN ('stool','both') THEN 1 ELSE 0 END) AS stool_count
 		FROM records
-		WHERE type = 'excrete'`
+		WHERE baby_id = ? AND type = 'excrete'`
 	foodQuery := `SELECT ` + periodExpr + ` AS period,
 		       food_unit,
 		       COALESCE(SUM(amount), 0) AS total_amount,
 		       COUNT(*) AS food_count
 		FROM records
-		WHERE type = 'feed' AND sub_type = 'solid_food'`
+		WHERE baby_id = ? AND type = 'feed' AND sub_type = 'solid_food'`
 	if mode == "hour" && hourDate != "" {
-		feedData, err = a.queryMaps(r.Context(), feedQuery+" AND date(timestamp) = ? GROUP BY period ORDER BY period", hourDate)
+		feedData, err = a.queryMaps(r.Context(), feedQuery+" AND date(timestamp) = ? GROUP BY period ORDER BY period", babyID, hourDate)
 		if err == nil {
-			excreteData, err = a.queryMaps(r.Context(), excreteQuery+" AND date(timestamp) = ? GROUP BY period ORDER BY period", hourDate)
+			excreteData, err = a.queryMaps(r.Context(), excreteQuery+" AND date(timestamp) = ? GROUP BY period ORDER BY period", babyID, hourDate)
 		}
 		if err == nil {
-			foodData, err = a.queryMaps(r.Context(), foodQuery+" AND date(timestamp) = ? GROUP BY period, food_unit ORDER BY period", hourDate)
+			foodData, err = a.queryMaps(r.Context(), foodQuery+" AND date(timestamp) = ? GROUP BY period, food_unit ORDER BY period", babyID, hourDate)
 		}
 	} else {
-		feedData, err = a.queryMaps(r.Context(), feedQuery+" AND timestamp >= ? GROUP BY period ORDER BY period", startString)
+		feedData, err = a.queryMaps(r.Context(), feedQuery+" AND timestamp >= ? GROUP BY period ORDER BY period", babyID, startString)
 		if err == nil {
-			excreteData, err = a.queryMaps(r.Context(), excreteQuery+" AND timestamp >= ? GROUP BY period ORDER BY period", startString)
+			excreteData, err = a.queryMaps(r.Context(), excreteQuery+" AND timestamp >= ? GROUP BY period ORDER BY period", babyID, startString)
 		}
 		if err == nil {
-			foodData, err = a.queryMaps(r.Context(), foodQuery+" AND timestamp >= ? GROUP BY period, food_unit ORDER BY period", startString)
+			foodData, err = a.queryMaps(r.Context(), foodQuery+" AND timestamp >= ? GROUP BY period, food_unit ORDER BY period", babyID, startString)
 		}
 	}
 	if err != nil {
@@ -373,8 +403,8 @@ func (a *App) getTrends(w http.ResponseWriter, r *http.Request) {
 
 	feedHours, err := a.queryMaps(r.Context(), `
 		SELECT CAST(strftime('%H', timestamp) AS INTEGER) AS hour, COUNT(*) AS count
-		FROM records WHERE type = 'feed' AND timestamp >= ?
-		GROUP BY hour ORDER BY hour`, startString)
+		FROM records WHERE baby_id = ? AND type = 'feed' AND timestamp >= ?
+		GROUP BY hour ORDER BY hour`, babyID, startString)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "加载趋势失败")
 		return
@@ -383,20 +413,28 @@ func (a *App) getTrends(w http.ResponseWriter, r *http.Request) {
 		SELECT date(timestamp) AS date,
 		       CAST(strftime('%H', timestamp) AS INTEGER) AS hour,
 		       COUNT(*) AS count
-		FROM records WHERE type = 'feed' AND timestamp >= ?
-		GROUP BY date, hour ORDER BY date, hour`, startString)
+		FROM records WHERE baby_id = ? AND type = 'feed' AND timestamp >= ?
+		GROUP BY date, hour ORDER BY date, hour`, babyID, startString)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "加载趋势失败")
 		return
 	}
 	growthLogs, err := a.queryMaps(r.Context(), `
 			SELECT id, weight, height, recorded_date, note FROM weight_logs
-			WHERE recorded_date >= ? ORDER BY recorded_date, id`, growthStart.Format("2006-01-02"))
+			WHERE baby_id = ? AND recorded_date >= ? ORDER BY recorded_date, id`, babyID, growthStart.Format("2006-01-02"))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "加载成长数据失败")
 		return
 	}
-	baby, _ := a.queryOne(r.Context(), "SELECT * FROM babies ORDER BY id LIMIT 1")
+	babyValue, err := a.babyDTOByID(r.Context(), babyID)
+	if err != nil && !isNoRows(err) {
+		writeError(w, http.StatusInternalServerError, "加载宝宝信息失败")
+		return
+	}
+	var baby *babyDTO
+	if err == nil {
+		baby = &babyValue
+	}
 	settings, err := a.settingsMap(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "加载设置失败")

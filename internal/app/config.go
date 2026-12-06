@@ -23,6 +23,12 @@ type Config struct {
 	EtcDir             string
 	LauncherPath       string
 	CreateDefaultAdmin bool
+	BasePath           string
+
+	// InitialAdminPassword is used when initializing a brand-new database or
+	// rotating the public legacy default password. When empty, a random
+	// one-time password is generated and logged.
+	InitialAdminPassword string
 }
 
 // LoadConfig reads the service configuration from environment variables.
@@ -65,16 +71,18 @@ func LoadConfig() Config {
 	prefix = normalizeGatewayPrefix(prefix)
 
 	return Config{
-		DataDir:            dataDir,
-		LegacyDataDirs:     legacyDataDirs,
-		WebDir:             webDir,
-		UnixSocket:         unixSocket,
-		ListenAddress:      listenAddress,
-		GatewayPrefix:      prefix,
-		SessionSecret:      strings.TrimSpace(os.Getenv("SECRET_KEY")),
-		EtcDir:             strings.TrimSpace(os.Getenv("TRIM_PKGETC")),
-		LauncherPath:       strings.TrimSpace(os.Getenv("BABY_TRACKER_CMD_MAIN")),
-		CreateDefaultAdmin: envBool("BABY_TRACKER_CREATE_DEFAULT_ADMIN"),
+		DataDir:              dataDir,
+		LegacyDataDirs:       legacyDataDirs,
+		WebDir:               webDir,
+		UnixSocket:           unixSocket,
+		ListenAddress:        listenAddress,
+		GatewayPrefix:        prefix,
+		BasePath:             strings.TrimRight(basePath, "/"),
+		SessionSecret:        strings.TrimSpace(os.Getenv("SECRET_KEY")),
+		EtcDir:               strings.TrimSpace(os.Getenv("TRIM_PKGETC")),
+		LauncherPath:         strings.TrimSpace(os.Getenv("BABY_TRACKER_CMD_MAIN")),
+		CreateDefaultAdmin:   envBool("BABY_TRACKER_CREATE_DEFAULT_ADMIN"),
+		InitialAdminPassword: os.Getenv("BABY_TRACKER_ADMIN_PASSWORD"),
 	}
 }
 

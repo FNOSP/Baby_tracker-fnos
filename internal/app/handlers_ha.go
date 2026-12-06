@@ -76,13 +76,23 @@ func (a *App) generateHAAPIKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) haStatus(w http.ResponseWriter, r *http.Request) {
-	targetDate := queryValue(r, "date", today().Format("2006-01-02"))
-	summary, err := a.todaySummaryData(r.Context(), targetDate, nil)
+	babyID, err := a.requestScopedBabyID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	ctx := withBabyID(r.Context(), babyID)
+	targetDate, err := dateQueryValue(r, "date", today().Format(apiDateLayout))
+	if err != nil {
+		writeValidationError(w, err.Error(), nil)
+		return
+	}
+	summary, err := a.todaySummaryData(ctx, targetDate, nil)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "加载今日概览失败")
 		return
 	}
-	lastFeed, err := a.latestFeed(r.Context())
+	lastFeed, err := a.latestFeed(ctx)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "加载喂养记录失败")
 		return
@@ -90,7 +100,7 @@ func (a *App) haStatus(w http.ResponseWriter, r *http.Request) {
 	progress := mathRoundPercent(floatValue(summary["feed_progress"]) * 100)
 	var lastFeedTime any
 	if lastFeed != nil {
-		lastFeedTime = lastFeed["timestamp"]
+		lastFeedTime = lastFeed.Timestamp
 	}
 	estimate, _ := summary["estimate"].(map[string]any)
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -99,6 +109,7 @@ func (a *App) haStatus(w http.ResponseWriter, r *http.Request) {
 			"unit_of_measurement":     "ml",
 			"friendly_name":           "今日奶量",
 			"icon":                    "mdi:baby-bottle",
+			"baby_id":                 babyID,
 			"date":                    summary["date"],
 			"total_feed_ml":           summary["total_feed_ml"],
 			"consumed_ml":             summary["total_feed_ml"],
@@ -119,12 +130,21 @@ func (a *App) haStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) haFeedToday(w http.ResponseWriter, r *http.Request) {
-	targetDate := queryValue(r, "date", today().Format("2006-01-02"))
+	babyID, err := a.requestScopedBabyID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	targetDate, err := dateQueryValue(r, "date", today().Format(apiDateLayout))
+	if err != nil {
+		writeValidationError(w, err.Error(), nil)
+		return
+	}
 	start, end := dayRange(targetDate)
-	feeds, err := a.queryMaps(r.Context(),
-		`SELECT * FROM records
-		 WHERE timestamp >= ? AND timestamp <= ? AND type = 'feed'
-		 ORDER BY timestamp ASC, id ASC`, start, end)
+	feeds, err := a.queryRecordDTOs(r.Context(),
+		"SELECT "+recordSelectColumns+` FROM records
+		 WHERE baby_id = ? AND timestamp >= ? AND timestamp <= ? AND type = 'feed'
+		 ORDER BY timestamp ASC, id ASC`, babyID, start, end)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "加载喂养记录失败")
 		return
@@ -132,11 +152,13 @@ func (a *App) haFeedToday(w http.ResponseWriter, r *http.Request) {
 	totalML := 0.0
 	feedCount := 0
 	for _, feed := range feeds {
-		if stringValue(feed["sub_type"]) == "solid_food" {
+		if feed.SubType == "solid_food" {
 			continue
 		}
 		feedCount++
-		totalML += floatValue(feed["amount"])
+		if feed.Amount != nil {
+			totalML += *feed.Amount
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"state": round(totalML),
@@ -144,6 +166,7 @@ func (a *App) haFeedToday(w http.ResponseWriter, r *http.Request) {
 			"unit_of_measurement": "ml",
 			"friendly_name":       "今日喂养总量",
 			"icon":                "mdi:baby-bottle-outline",
+			"baby_id":             babyID,
 			"date":                targetDate,
 			"feed_count":          feedCount,
 			"feeds":               feeds,
@@ -152,7 +175,12 @@ func (a *App) haFeedToday(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) haLastFeed(w http.ResponseWriter, r *http.Request) {
-	feed, err := a.latestFeed(r.Context())
+	babyID, err := a.requestScopedBabyID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	feed, err := a.latestFeed(withBabyID(r.Context(), babyID))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "加载喂养记录失败")
 		return
@@ -163,37 +191,48 @@ func (a *App) haLastFeed(w http.ResponseWriter, r *http.Request) {
 			"attributes": map[string]any{
 				"friendly_name": "上次喂养",
 				"icon":          "mdi:baby-bottle",
+				"baby_id":       babyID,
 			},
 		})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"state": feed["timestamp"],
+		"state": feed.Timestamp,
 		"attributes": map[string]any{
 			"friendly_name": "上次喂养",
 			"icon":          "mdi:baby-bottle",
-			"sub_type":      feed["sub_type"],
-			"amount_ml":     feed["amount"],
-			"duration_min":  feed["duration"],
-			"food_unit":     stringValue(feed["food_unit"]),
+			"baby_id":       babyID,
+			"sub_type":      feed.SubType,
+			"amount_ml":     feed.Amount,
+			"duration_min":  feed.Duration,
+			"food_unit":     feed.FoodUnit,
 		},
 	})
 }
 
 func (a *App) haExcreteToday(w http.ResponseWriter, r *http.Request) {
-	targetDate := queryValue(r, "date", today().Format("2006-01-02"))
+	babyID, err := a.requestScopedBabyID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	targetDate, err := dateQueryValue(r, "date", today().Format(apiDateLayout))
+	if err != nil {
+		writeValidationError(w, err.Error(), nil)
+		return
+	}
 	start, end := dayRange(targetDate)
-	excretes, err := a.queryMaps(r.Context(),
-		`SELECT * FROM records
-		 WHERE timestamp >= ? AND timestamp <= ? AND type = 'excrete'
-		 ORDER BY timestamp ASC, id ASC`, start, end)
+	excretes, err := a.queryRecordDTOs(r.Context(),
+		"SELECT "+recordSelectColumns+` FROM records
+		 WHERE baby_id = ? AND timestamp >= ? AND timestamp <= ? AND type = 'excrete'
+		 ORDER BY timestamp ASC, id ASC`, babyID, start, end)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "加载排泄记录失败")
 		return
 	}
 	urine, stool := 0, 0
 	for _, record := range excretes {
-		switch stringValue(record["sub_type"]) {
+		switch record.SubType {
 		case "urine":
 			urine++
 		case "stool":
@@ -208,6 +247,7 @@ func (a *App) haExcreteToday(w http.ResponseWriter, r *http.Request) {
 		"attributes": map[string]any{
 			"friendly_name": "今日排泄",
 			"icon":          "mdi:diaper",
+			"baby_id":       babyID,
 			"date":          targetDate,
 			"urine_count":   urine,
 			"stool_count":   stool,
@@ -217,8 +257,9 @@ func (a *App) haExcreteToday(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) haButtons(w http.ResponseWriter, r *http.Request) {
-	buttons, err := a.queryMaps(r.Context(),
-		"SELECT * FROM quick_buttons WHERE is_active = 1 ORDER BY sort_order, id")
+	buttons, err := a.queryQuickButtonDTOs(r.Context(),
+		"SELECT "+quickButtonSelectColumns+
+			" FROM quick_buttons WHERE is_active = 1 ORDER BY sort_order, id")
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "加载按钮失败")
 		return
@@ -227,18 +268,18 @@ func (a *App) haButtons(w http.ResponseWriter, r *http.Request) {
 	defer a.haMu.Unlock()
 	result := make([]map[string]any, 0, len(buttons))
 	for _, button := range buttons {
-		id := intValue(button["id"])
+		id := button.ID
 		state := a.haStates[id]
 		if state == "" {
 			state = "off"
 		}
 		result = append(result, map[string]any{
-			"id":       button["id"],
-			"label":    button["label"],
-			"type":     button["type"],
-			"sub_type": button["sub_type"],
-			"amount":   button["amount"],
-			"icon":     haIcon(stringValue(button["sub_type"])),
+			"id":       button.ID,
+			"label":    button.Label,
+			"type":     button.Type,
+			"sub_type": button.SubType,
+			"amount":   button.Amount,
+			"icon":     haIcon(button.SubType),
 			"state":    state,
 		})
 	}
@@ -246,16 +287,13 @@ func (a *App) haButtons(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) haButtonState(w http.ResponseWriter, r *http.Request) {
-	id := pathID(r)
-	button, err := a.queryOne(r.Context(),
-		"SELECT * FROM quick_buttons WHERE id = ? AND is_active = 1", id)
+	id, ok := requirePathID(w, r)
+	if !ok {
+		return
+	}
+	button, err := a.quickButtonDTOByID(r.Context(), id, true)
 	if isNoRows(err) {
-		writeJSON(w, http.StatusNotFound, map[string]any{
-			"state": "unavailable",
-			"attributes": map[string]any{
-				"friendly_name": "未知按钮",
-			},
-		})
+		writeError(w, http.StatusNotFound, "按钮不存在")
 		return
 	}
 	if err != nil {
@@ -271,11 +309,11 @@ func (a *App) haButtonState(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"state": state,
 		"attributes": map[string]any{
-			"friendly_name": button["label"],
-			"icon":          haIcon(stringValue(button["sub_type"])),
-			"type":          button["type"],
-			"sub_type":      button["sub_type"],
-			"amount":        button["amount"],
+			"friendly_name": button.Label,
+			"icon":          haIcon(button.SubType),
+			"type":          button.Type,
+			"sub_type":      button.SubType,
+			"amount":        button.Amount,
 		},
 	})
 }
@@ -285,11 +323,13 @@ func (a *App) haButtonPress(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "未授权，请提供有效的 API 密钥")
 		return
 	}
-	id := pathID(r)
-	button, err := a.queryOne(r.Context(),
-		"SELECT * FROM quick_buttons WHERE id = ? AND is_active = 1", id)
+	id, ok := requirePathID(w, r)
+	if !ok {
+		return
+	}
+	button, err := a.quickButtonDTOByID(r.Context(), id, true)
 	if isNoRows(err) {
-		writeJSON(w, http.StatusNotFound, map[string]any{"state": "unavailable"})
+		writeError(w, http.StatusNotFound, "按钮不存在")
 		return
 	}
 	if err != nil {
@@ -302,40 +342,56 @@ func (a *App) haButtonPress(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "无管理员账户")
 		return
 	}
-	timestamp := nowTimestamp()
-	result, err := a.db.ExecContext(r.Context(),
-		`INSERT INTO records (baby_id, user_id, type, sub_type, amount, timestamp, note)
-		 VALUES (1, ?, ?, ?, ?, ?, '[HA]')`,
-		intValue(admin["id"]), stringValue(button["type"]), stringValue(button["sub_type"]),
-		nullableNumber(button["amount"]), timestamp,
-	)
+	babyID, err := a.requestScopedBabyID(r)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "记录失败")
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	recordID, _ := result.LastInsertId()
-	a.addHALog(r.Context(), "HA快速记录", "record", recordID,
-		fmt.Sprintf("%s @ %s", stringValue(button["label"]), timestamp))
-	a.haMu.Lock()
-	a.haStates[id] = "on"
-	if timer := a.haTimers[id]; timer != nil {
-		timer.Stop()
-	}
-	a.haTimers[id] = time.AfterFunc(2*time.Second, func() {
+	a.runIdempotentJSON(w, r, nil, func(target http.ResponseWriter) {
+		timestamp := nowTimestamp()
+		recordID, syncedBabyIDs, syncedRecordIDs, err := a.createRecordSynced(
+			r.Context(), babyID, recordCreateValues{
+				UserID:    intValue(admin["id"]),
+				Type:      button.Type,
+				SubType:   button.SubType,
+				Amount:    pointerFloatAsAny(button.Amount),
+				Timestamp: timestamp,
+				Note:      "[HA]",
+			},
+		)
+		if err != nil {
+			writeError(target, http.StatusInternalServerError, "记录失败")
+			return
+		}
+		a.addHALog(r.Context(), "HA快速记录", "record", recordID,
+			fmt.Sprintf("%s @ %s", button.Label, timestamp))
 		a.haMu.Lock()
-		a.haStates[id] = "off"
-		delete(a.haTimers, id)
+		a.haStates[id] = "on"
+		if timer := a.haTimers[id]; timer != nil {
+			timer.Stop()
+		}
+		a.haTimers[id] = time.AfterFunc(2*time.Second, func() {
+			a.haMu.Lock()
+			a.haStates[id] = "off"
+			delete(a.haTimers, id)
+			a.haMu.Unlock()
+		})
 		a.haMu.Unlock()
-	})
-	a.haMu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{
-		"state": "on",
-		"attributes": map[string]any{
-			"friendly_name": button["label"],
+		attributes := map[string]any{
+			"friendly_name": button.Label,
 			"icon":          "mdi:check-circle",
+			"baby_id":       babyID,
 			"last_pressed":  timestamp,
 			"record_id":     recordID,
-		},
+		}
+		if len(syncedBabyIDs) > 0 {
+			attributes["synced_baby_ids"] = syncedBabyIDs
+			attributes["synced_record_ids"] = syncedRecordIDs
+		}
+		writeJSON(target, http.StatusOK, map[string]any{
+			"state":      "on",
+			"attributes": attributes,
+		})
 	})
 }
 

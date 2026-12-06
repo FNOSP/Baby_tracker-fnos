@@ -1,6 +1,6 @@
 # Baby Tracker MCP 功能与权限说明
 
-本文适用于 Baby Tracker `1.9.1`，说明 MCP 三档权限、工具范围、数据边界和管理页配置方式。
+本文适用于 Baby Tracker `2.0.0`，说明 MCP 三档权限、工具范围、数据边界和管理页配置方式。
 
 MCP 默认关闭。管理员需要先在“管理 > 管理配置”填写有效的额外 TCP 监听地址和端口，再启用 MCP 服务并生成独立 API Key。
 
@@ -36,6 +36,7 @@ MCP 使用一个全局 Bearer API Key，不绑定具体网页用户。三档权�
 - 完全档可操作全部业务数据，但不等同于网页管理员会话。
 - 密钥、MCP 开关、MCP 权限档位和 MCP API Key 仅由管理员网页会话管理。
 - MCP 不开放 CSV 导出、备份恢复、HA 接口和 MCP 控制面接口。
+- MCP 默认使用最早创建的宝宝；宝宝相关工具支持可选 `baby_id`，显式 ID 不存在时返回错误。
 
 MCP API Key 应视为共享服务凭据。重新生成 API Key 后，旧 Key 立即失效。
 
@@ -49,9 +50,12 @@ MCP API Key 应视为共享服务凭据。重新生成 API Key 后，旧 Key 立
 | `baby_tracker_list_records` | 按单日或日期范围列出记录 | 起止日期均限定在 30 天内 |
 | `baby_tracker_list_growth_logs` | 分页列出体重和身高记录 | 默认及允许查询范围均为 30 天内 |
 | `baby_tracker_get_baby` | 读取当前宝宝资料 | 资料本身不受记录日期限制 |
+| `baby_tracker_list_babies` | 列出全部宝宝及默认 `baby_id` | 不返回任何其他业务数据 |
 | `baby_tracker_list_quick_buttons` | 读取已启用快捷按钮 | 不返回停用按钮 |
 
 `baby_tracker_list_records` 支持 `date` 单日查询，或使用 `start_date` 和 `end_date` 查询范围。两种方式不能同时使用。
+
+宝宝相关读写工具都接受可选 `baby_id`。省略时使用最早创建的宝宝，保持旧客户端兼容；传入不存在的 ID 会被拒绝。`baby_tracker_list_babies` 返回全部宝宝和 `default_baby_id`，可用于发现 ID。
 
 ## 进阶档工具
 
@@ -66,6 +70,8 @@ MCP API Key 应视为共享服务凭据。重新生成 API Key 后，旧 Key 立
 | `baby_tracker_record_health_followup` | 记录健康随访完成日期 |
 
 进阶档不能修改或删除已有记录，也不能修改宝宝资料、快捷按钮、设置或用户。
+
+MCP 新增记录、快捷按钮记录和疫苗记录会遵循网页中的“一键同时记录”配置。源宝宝始终写入；配置目标获得独立副本。相关响应通过 `synced_baby_ids` 和 `synced_record_ids` 返回本次新增副本，原有的 `record_id` 字段保持不变。
 
 ## 完全档工具
 
@@ -89,7 +95,7 @@ MCP API Key 应视为共享服务凭据。重新生成 API Key 后，旧 Key 立
 
 | 工具 | 用途 |
 | --- | --- |
-| `baby_tracker_update_baby` | 修改宝宝姓名、性别、出生日期、体重和早产标记 |
+| `baby_tracker_update_baby` | 修改宝宝姓名、性别、出生日期、体重、早产标记和主题色 |
 | `baby_tracker_manage_records` | 修改或删除已有日常记录 |
 | `baby_tracker_manage_quick_buttons` | 创建、修改、排序或删除快捷按钮 |
 | `baby_tracker_update_settings` | 修改业务设置；密钥和 MCP 控制面配置不可修改 |
@@ -100,7 +106,7 @@ MCP API Key 应视为共享服务凭据。重新生成 API Key 后，旧 Key 立
 | `baby_tracker_manage_users` | 批准、拒绝、删除、改名或重置用户密码 |
 | `baby_tracker_clear_records` | 清空全部日常记录，必须提交确认短语 `CLEAR_ALL_RECORDS` |
 
-完全档不会删除管理员账号。`baby_tracker_clear_records` 只清空 `records` 表中的日常记录，不会清空成长、疫苗、健康随访、倒数日或用户数据。
+完全档不会删除管理员账号。`baby_tracker_clear_records` 只清空 `records` 表中的日常记录，但会覆盖全部宝宝；不会清空成长、疫苗、健康随访、倒数日或用户数据。
 
 ## 完全权限风险
 
@@ -149,14 +155,14 @@ MCP 只有在以下条件同时满足时才可访问：
 | 接口 | 所需权限 | 用途 |
 | --- | --- | --- |
 | `GET /api/mcp/config` | 管理员网页会话 | 查看开关、权限档位、数据范围和风险提示 |
-| `PUT /api/mcp/config` | 管理员网页会话 | 修改开关或权限档位 |
+| `PATCH /api/mcp/config` | 管理员网页会话 | 修改开关或权限档位；仅修改提交的字段 |
 | `GET /api/mcp/api-key` | 管理员网页会话 | 查看当前 MCP API Key |
 | `POST /api/mcp/api-key` | 管理员网页会话 | 生成或轮换 MCP API Key |
 | `POST /mcp` | MCP Bearer API Key | MCP Streamable HTTP 入口 |
 | `GET /mcp` | MCP Bearer API Key | MCP Streamable HTTP 入口 |
 | `DELETE /mcp` | MCP Bearer API Key | MCP Streamable HTTP 会话删除 |
 
-普通 `/api/settings` 接口不能修改 `mcp_enabled` 或 `mcp_permission_level`，必须使用专用 MCP 配置接口。
+`PUT /api/mcp/config` 保留为已弃用兼容别名，新客户端应使用 `PATCH`。普通 `/api/settings` 接口不能修改 `mcp_enabled` 或 `mcp_permission_level`，必须使用专用 MCP 配置接口。
 
 ## 网络与请求限制
 
@@ -188,7 +194,7 @@ MCP 只有在以下条件同时满足时才可访问：
 ## 当前限制
 
 - MCP 只有一个全局 API Key，没有多 Key 管理、独立吊销或过期时间。
-- 三档权限不按网页用户、宝宝或单条数据进一步细分。
+- 三档权限不按网页用户、宝宝或单条数据进一步细分；同一 MCP Key 在权限范围内可通过 `baby_id` 访问任意宝宝的数据。
 - MCP 控制面配置、CSV 导出、备份恢复和 HA 接口不通过 MCP 开放。
 - 没有单独的只读 API Key；只读能力由“基础”档管理。
 
@@ -198,6 +204,6 @@ MCP 只有在以下条件同时满足时才可访问：
 
 - `internal/app/mcp.go`
 - `internal/app/mcp_management.go`
-- `internal/app/handlers_data.go`
+- `internal/app/handlers_admin.go`
 - `internal/app/database.go`
 - `internal/app/routes.go`

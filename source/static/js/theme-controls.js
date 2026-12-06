@@ -11,13 +11,24 @@
 
     let activeTrigger = null;
     let activeControl = null;
+    let activePlacement = null;
     let closeActivePopover = null;
+    let repositionFrame = 0;
     let idCounter = 0;
+    const datePickerWidth = 320;
 
     const nativeSelectValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
     const nativeInputValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
     const refreshQueue = new Set();
     let refreshScheduled = false;
+    let lunarMonthFormatter = null;
+    let lunarDayFormatter = null;
+    const lunarDayNames = [
+        '',
+        '初一', '初二', '初三', '初四', '初五', '初六', '初七', '初八', '初九', '初十',
+        '十一', '十二', '十三', '十四', '十五', '十六', '十七', '十八', '十九', '二十',
+        '廿一', '廿二', '廿三', '廿四', '廿五', '廿六', '廿七', '廿八', '廿九', '三十',
+    ];
 
     function nextId(prefix) {
         idCounter += 1;
@@ -83,20 +94,32 @@
             label.addEventListener('click', event => {
                 if (event.target.closest('button, a, input, select, textarea')) return;
                 event.preventDefault();
-                trigger.focus();
+                focusWithoutScroll(trigger);
                 trigger.click();
             });
         });
     }
 
-    function positionPopover(trigger, minimumWidth) {
+    function focusWithoutScroll(element) {
+        if (!element || typeof element.focus !== 'function') return;
+        try {
+            element.focus({ preventScroll: true });
+        } catch {
+            element.focus();
+        }
+    }
+
+    function positionPopover(trigger, placement = {}) {
         const margin = 8;
         const gap = 6;
         const rect = trigger.getBoundingClientRect();
         const viewportWidth = window.innerWidth;
         const viewportHeight = window.innerHeight;
+        const preferredWidth = Number(placement.width) || 0;
+        const minimumWidth = Number(placement.minimumWidth) || 0;
+        const targetWidth = preferredWidth || Math.max(rect.width, minimumWidth);
         const width = Math.min(
-            Math.max(rect.width, minimumWidth || 0),
+            targetWidth,
             viewportWidth - margin * 2
         );
         popover.style.width = `${Math.round(width)}px`;
@@ -127,20 +150,52 @@
         popover.style.top = `${Math.round(top)}px`;
     }
 
+    function triggerIsVisible(trigger) {
+        const rect = trigger.getBoundingClientRect();
+        const viewport = window.visualViewport;
+        const left = viewport?.offsetLeft || 0;
+        const top = viewport?.offsetTop || 0;
+        const right = left + (viewport?.width || window.innerWidth);
+        const bottom = top + (viewport?.height || window.innerHeight);
+        return rect.right >= left && rect.left <= right && rect.bottom >= top && rect.top <= bottom;
+    }
+
+    function repositionActivePopover() {
+        if (popover.hidden || !activeTrigger) return;
+        if (!document.contains(activeTrigger) || !triggerIsVisible(activeTrigger)) {
+            closePopover();
+            return;
+        }
+        positionPopover(activeTrigger, activePlacement || {});
+    }
+
+    function schedulePopoverReposition() {
+        if (popover.hidden || !activeTrigger || repositionFrame) return;
+        repositionFrame = requestAnimationFrame(() => {
+            repositionFrame = 0;
+            repositionActivePopover();
+        });
+    }
+
     function closePopover({ restoreFocus = false } = {}) {
         if (closeActivePopover) closeActivePopover();
         const trigger = activeTrigger;
+        if (repositionFrame) {
+            cancelAnimationFrame(repositionFrame);
+            repositionFrame = 0;
+        }
         popover.hidden = true;
         popover.replaceChildren();
         popover.removeAttribute('role');
         activeTrigger = null;
         activeControl = null;
+        activePlacement = null;
         closeActivePopover = null;
         if (trigger) {
             trigger.setAttribute('aria-expanded', 'false');
             trigger.classList.remove('is-open');
         }
-        if (restoreFocus && trigger && document.contains(trigger)) trigger.focus();
+        if (restoreFocus && trigger && document.contains(trigger)) focusWithoutScroll(trigger);
     }
 
     function openPopover(trigger, control, content, options = {}) {
@@ -152,6 +207,10 @@
 
         activeTrigger = trigger;
         activeControl = control;
+        activePlacement = {
+            width: options.width,
+            minimumWidth: options.minimumWidth,
+        };
         closeActivePopover = options.onClose || null;
         trigger.setAttribute('aria-expanded', 'true');
         trigger.classList.add('is-open');
@@ -159,10 +218,10 @@
         popover.hidden = false;
         if (options.role) popover.setAttribute('role', options.role);
         refreshIcons(popover);
-        positionPopover(trigger, options.minimumWidth);
+        positionPopover(trigger, activePlacement);
 
         const focusTarget = options.focusTarget || popover.querySelector('button:not(:disabled), [tabindex="0"]');
-        if (focusTarget) requestAnimationFrame(() => focusTarget.focus());
+        if (focusTarget) requestAnimationFrame(() => focusWithoutScroll(focusTarget));
     }
 
     function setNativeValue(control, value) {
@@ -184,9 +243,11 @@
             refreshQueue.clear();
             controls.forEach(item => {
                 if (item.dataset.uiEnhanced === 'select') syncSelect(item);
+                if (item.dataset.uiEnhanced === 'multiple') syncMultiSelect(item);
                 if (item.dataset.uiEnhanced === 'date') syncDate(item);
                 if (item.dataset.uiEnhanced === 'time') syncTime(item);
                 if (item.dataset.uiEnhanced === 'file') syncFile(item);
+                if (item.dataset.uiEnhanced === 'color') syncColor(item);
             });
         });
     }
@@ -299,7 +360,11 @@
 
     function enhanceSelect(select) {
         if (!(select instanceof HTMLSelectElement) || select.dataset.uiEnhanced) return;
-        if (select.matches('.range-native, [multiple], [hidden]') || Number(select.size) > 1) return;
+        if (select.matches('.range-native, [hidden]')) return;
+        if (select.multiple || Number(select.size) > 1) {
+            enhanceMultiSelect(select);
+            return;
+        }
         if (!select.isConnected) return;
 
         const labels = associatedLabels(select);
@@ -336,6 +401,368 @@
         syncSelect(select);
     }
 
+    function selectedOptions(select) {
+        return Array.from(select.options).filter(option => option.selected && !option.disabled);
+    }
+
+    function syncMultiSelect(select) {
+        const wrapper = select.closest('.ui-control');
+        if (!wrapper) return;
+        const trigger = wrapper.querySelector('.ui-multi-trigger');
+        const value = wrapper.querySelector('.ui-control-value');
+        if (!trigger || !value) return;
+        const labels = selectedOptions(select)
+            .map(option => option.textContent.trim())
+            .filter(Boolean);
+        value.textContent = labels.length > 2
+            ? `${labels.slice(0, 2).join('、')} +${labels.length - 2}`
+            : labels.join('、') || select.getAttribute('data-placeholder') || '请选择';
+        value.classList.toggle('is-placeholder', labels.length === 0);
+        trigger.disabled = select.disabled;
+        wrapper.classList.toggle('is-disabled', select.disabled);
+        trigger.setAttribute('aria-expanded', String(activeTrigger === trigger && !popover.hidden));
+    }
+
+    function emitMultiSelectChange(select) {
+        select.dispatchEvent(new Event('input', { bubbles: true }));
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        syncMultiSelect(select);
+    }
+
+    function paintMultiOption(item, option) {
+        const selected = Boolean(option.selected && !option.disabled);
+        item.setAttribute('aria-selected', String(selected));
+        const check = item.querySelector('.ui-multi-select-check');
+        check.replaceChildren();
+        if (selected) check.appendChild(icon('check'));
+    }
+
+    function buildMultiSelectMenu(select) {
+        const menu = document.createElement('div');
+        menu.className = 'ui-multi-select-list';
+        menu.setAttribute('role', 'listbox');
+        menu.setAttribute('aria-multiselectable', 'true');
+        menu.setAttribute('aria-label', controlLabel(select, '多选项'));
+
+        Array.from(select.options).forEach((option, index) => {
+            const item = document.createElement('button');
+            item.type = 'button';
+            item.className = 'ui-multi-select-option';
+            item.setAttribute('role', 'option');
+            item.disabled = option.disabled;
+            item.dataset.optionIndex = String(index);
+
+            const check = document.createElement('span');
+            check.className = 'ui-multi-select-check';
+            check.setAttribute('aria-hidden', 'true');
+            const label = document.createElement('span');
+            label.className = 'ui-multi-select-label';
+            label.textContent = option.textContent.trim();
+            item.append(check, label);
+            paintMultiOption(item, option);
+
+            item.addEventListener('click', () => {
+                option.selected = !option.selected;
+                paintMultiOption(item, option);
+                refreshIcons(menu);
+                emitMultiSelectChange(select);
+            });
+            menu.appendChild(item);
+        });
+
+        menu.addEventListener('keydown', event => {
+            const items = Array.from(menu.querySelectorAll('.ui-multi-select-option:not(:disabled)'));
+            const current = items.indexOf(document.activeElement);
+            if (event.key === 'ArrowDown') {
+                event.preventDefault();
+                items[Math.min(items.length - 1, current + 1)]?.focus();
+            } else if (event.key === 'ArrowUp') {
+                event.preventDefault();
+                items[Math.max(0, current <= 0 ? 0 : current - 1)]?.focus();
+            } else if (event.key === 'Home') {
+                event.preventDefault();
+                items[0]?.focus();
+            } else if (event.key === 'End') {
+                event.preventDefault();
+                items[items.length - 1]?.focus();
+            } else if (event.key === ' ' || event.key === 'Enter') {
+                if (!document.activeElement?.matches('.ui-multi-select-option')) return;
+                event.preventDefault();
+                document.activeElement.click();
+            } else if (event.key === 'Tab') {
+                closePopover();
+            }
+        });
+        return menu;
+    }
+
+    function openMultiSelect(select, trigger) {
+        const menu = buildMultiSelectMenu(select);
+        const first = menu.querySelector('.ui-multi-select-option:not(:disabled)');
+        const selected = menu.querySelector('[aria-selected="true"]:not(:disabled)');
+        const fragment = document.createDocumentFragment();
+        const title = document.createElement('div');
+        title.className = 'ui-popover-title';
+        title.textContent = controlLabel(select, '选择');
+        const footer = document.createElement('div');
+        footer.className = 'ui-multi-select-footer';
+        const clear = document.createElement('button');
+        clear.type = 'button';
+        clear.className = 'ui-calendar-action';
+        clear.textContent = '清空';
+        clear.addEventListener('click', () => {
+            Array.from(select.options).forEach(option => {
+                if (!option.disabled) option.selected = false;
+            });
+            menu.querySelectorAll('.ui-multi-select-option').forEach(item => {
+                paintMultiOption(item, select.options[Number(item.dataset.optionIndex)]);
+            });
+            refreshIcons(menu);
+            emitMultiSelectChange(select);
+        });
+        const done = document.createElement('button');
+        done.type = 'button';
+        done.className = 'ui-calendar-action';
+        done.textContent = '完成';
+        done.addEventListener('click', () => closePopover({ restoreFocus: true }));
+        footer.append(clear, done);
+        fragment.append(title, menu, footer);
+        openPopover(trigger, select, fragment, {
+            minimumWidth: Math.max(208, trigger.getBoundingClientRect().width),
+            role: 'dialog',
+            focusTarget: selected || first,
+        });
+        requestAnimationFrame(() => {
+            if (popover.hidden || activeTrigger !== trigger) return;
+            (menu.querySelector('[aria-selected="true"]:not(:disabled)') || first)
+                ?.scrollIntoView({ block: 'nearest' });
+        });
+    }
+
+    function enhanceMultiSelect(select) {
+        if (!(select instanceof HTMLSelectElement) || select.dataset.uiEnhanced) return;
+        if (!select.multiple || !select.classList.contains('input-field') || !select.isConnected) return;
+
+        const labels = associatedLabels(select);
+        const wrapper = document.createElement('div');
+        wrapper.className = 'ui-control ui-multi-select';
+        moveClasses(select, wrapper);
+        wrapper.dataset.uiControl = 'multi-select';
+
+        const trigger = document.createElement('button');
+        trigger.type = 'button';
+        trigger.className = 'ui-multi-trigger ui-control-trigger';
+        trigger.id = select.id ? `${select.id}-trigger` : nextId('ui-multi-trigger');
+        trigger.setAttribute('aria-haspopup', 'listbox');
+        trigger.setAttribute('aria-expanded', 'false');
+        applyAccessibleName(trigger, select, '多选');
+
+        const value = document.createElement('span');
+        value.className = 'ui-control-value';
+        trigger.append(value, icon('chevron-down'));
+
+        select.dataset.uiEnhanced = 'multiple';
+        select.tabIndex = -1;
+        select.setAttribute('aria-hidden', 'true');
+        select.before(wrapper);
+        wrapper.append(select, trigger);
+        bindAssociatedLabels(select, trigger, labels);
+        trigger.addEventListener('click', () => {
+            if (activeTrigger === trigger && !popover.hidden) closePopover({ restoreFocus: true });
+            else openMultiSelect(select, trigger);
+        });
+        trigger.addEventListener('keydown', event => {
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                event.preventDefault();
+                openMultiSelect(select, trigger);
+            }
+        });
+        syncMultiSelect(select);
+    }
+
+    function normalizeColor(value) {
+        return window.BabyTheme?.normalize(value) || '#00e5a0';
+    }
+
+    function syncColor(input) {
+        const wrapper = input.closest('.ui-control');
+        if (!wrapper) return;
+        const trigger = wrapper.querySelector('.ui-color-trigger');
+        const value = wrapper.querySelector('.ui-control-value');
+        const preview = wrapper.querySelector('.ui-color-preview');
+        if (!trigger || !value || !preview) return;
+        const color = normalizeColor(input.value);
+        value.textContent = color.toUpperCase();
+        value.classList.remove('is-placeholder');
+        preview.style.backgroundColor = color;
+        trigger.disabled = input.disabled;
+        wrapper.classList.toggle('is-disabled', input.disabled);
+        trigger.setAttribute('aria-expanded', String(activeTrigger === trigger && !popover.hidden));
+    }
+
+    function openColor(input, trigger) {
+        const palette = [
+            '#00e5a0',
+            '#2dd4bf',
+            '#38bdf8',
+            '#60a5fa',
+            '#818cf8',
+            '#a78bfa',
+            '#f472b6',
+            '#fb7185',
+            '#fb923c',
+            '#fbbf24',
+            '#a3e635',
+            '#94a3b8',
+        ];
+        const picker = document.createElement('div');
+        picker.className = 'ui-color-picker';
+        const title = document.createElement('div');
+        title.className = 'ui-popover-title';
+        title.textContent = '宝宝主题色';
+        const grid = document.createElement('div');
+        grid.className = 'ui-color-grid';
+        grid.setAttribute('role', 'listbox');
+        grid.setAttribute('aria-label', '主题色预设');
+
+        const nativeCustom = document.createElement('input');
+        nativeCustom.type = 'color';
+        nativeCustom.className = 'ui-color-native';
+        nativeCustom.setAttribute('aria-label', '自定义主题色');
+        const hexInput = document.createElement('input');
+        hexInput.type = 'text';
+        hexInput.className = 'ui-color-hex';
+        hexInput.maxLength = 7;
+        hexInput.spellcheck = false;
+        hexInput.setAttribute('aria-label', '主题色十六进制值');
+        hexInput.inputMode = 'text';
+        hexInput.autocomplete = 'off';
+        const custom = document.createElement('label');
+        custom.className = 'ui-color-custom';
+        const customLabel = document.createElement('span');
+        customLabel.className = 'ui-color-custom-label';
+        customLabel.textContent = '自定义';
+        custom.append(nativeCustom, hexInput, customLabel);
+
+        function setPickerColor(value) {
+            const color = normalizeColor(value);
+            nativeCustom.value = color;
+            hexInput.value = color.toUpperCase();
+            grid.querySelectorAll('[data-color-value]').forEach(item => {
+                item.setAttribute('aria-selected', String(normalizeColor(item.dataset.colorValue) === color));
+            });
+            return color;
+        }
+
+        function selectColor(value) {
+            const color = setPickerColor(value);
+            setNativeValue(input, color);
+            syncColor(input);
+        }
+
+        palette.forEach(color => {
+            const item = document.createElement('button');
+            item.type = 'button';
+            item.className = 'ui-color-swatch';
+            item.dataset.colorValue = color;
+            item.style.setProperty('--ui-swatch-color', color);
+            item.setAttribute('role', 'option');
+            item.setAttribute('aria-label', `选择主题色 ${color.toUpperCase()}`);
+            item.setAttribute('title', color.toUpperCase());
+            item.addEventListener('click', () => selectColor(color));
+            grid.appendChild(item);
+        });
+        grid.addEventListener('keydown', event => {
+            if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+            const items = Array.from(grid.querySelectorAll('.ui-color-swatch'));
+            const current = items.indexOf(document.activeElement);
+            if (current < 0) return;
+            event.preventDefault();
+            const offsets = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -6, ArrowDown: 6 };
+            let next = current;
+            if (event.key === 'Home') next = 0;
+            else if (event.key === 'End') next = items.length - 1;
+            else next = Math.max(0, Math.min(items.length - 1, current + offsets[event.key]));
+            items[next]?.focus();
+        });
+
+        nativeCustom.addEventListener('input', () => selectColor(nativeCustom.value));
+        hexInput.addEventListener('input', () => {
+            const value = hexInput.value.trim();
+            if (/^#[0-9a-f]{6}$/i.test(value)) {
+                nativeCustom.value = value;
+                setNativeValue(input, value.toLowerCase());
+                syncColor(input);
+                grid.querySelectorAll('[data-color-value]').forEach(item => {
+                    item.setAttribute('aria-selected', String(item.dataset.colorValue === value.toLowerCase()));
+                });
+            }
+        });
+        hexInput.addEventListener('blur', () => {
+            setPickerColor(input.value);
+        });
+
+        const footer = document.createElement('div');
+        footer.className = 'ui-color-footer';
+        const done = document.createElement('button');
+        done.type = 'button';
+        done.className = 'ui-calendar-action';
+        done.textContent = '完成';
+        done.addEventListener('click', () => closePopover({ restoreFocus: true }));
+        footer.appendChild(done);
+
+        setPickerColor(input.value);
+        picker.append(title, grid, custom, footer);
+        openPopover(trigger, input, picker, {
+            minimumWidth: Math.max(268, trigger.getBoundingClientRect().width),
+            role: 'dialog',
+            focusTarget: grid.querySelector('[aria-selected="true"]') || grid.querySelector('button'),
+        });
+    }
+
+    function enhanceColor(input) {
+        if (!(input instanceof HTMLInputElement) || input.dataset.uiEnhanced) return;
+        if (input.type !== 'color' || !input.classList.contains('input-field') || !input.isConnected) return;
+
+        const labels = associatedLabels(input);
+        const wrapper = document.createElement('div');
+        wrapper.className = 'ui-control ui-color';
+        moveClasses(input, wrapper);
+        wrapper.dataset.uiControl = 'color';
+
+        const trigger = document.createElement('button');
+        trigger.type = 'button';
+        trigger.className = 'ui-color-trigger ui-control-trigger';
+        trigger.id = input.id ? `${input.id}-trigger` : nextId('ui-color-trigger');
+        trigger.setAttribute('aria-haspopup', 'dialog');
+        trigger.setAttribute('aria-expanded', 'false');
+        applyAccessibleName(trigger, input, '选择主题色');
+
+        const preview = document.createElement('span');
+        preview.className = 'ui-color-preview';
+        preview.setAttribute('aria-hidden', 'true');
+        const value = document.createElement('span');
+        value.className = 'ui-control-value';
+        const action = document.createElement('span');
+        action.className = 'ui-color-action';
+        action.textContent = '选择';
+        trigger.append(preview, value, action);
+
+        input.dataset.uiEnhanced = 'color';
+        input.tabIndex = -1;
+        input.setAttribute('aria-hidden', 'true');
+        input.before(wrapper);
+        wrapper.append(input, trigger);
+        bindAssociatedLabels(input, trigger, labels);
+        trigger.addEventListener('click', () => {
+            if (activeTrigger === trigger && !popover.hidden) closePopover({ restoreFocus: true });
+            else openColor(input, trigger);
+        });
+        input.addEventListener('input', () => syncColor(input));
+        input.addEventListener('change', () => syncColor(input));
+        syncColor(input);
+    }
+
     function pad(value) {
         return String(value).padStart(2, '0');
     }
@@ -358,6 +785,34 @@
             month: '2-digit',
             day: '2-digit',
         }).format(date);
+    }
+
+    function showLunarDates() {
+        return window.AppPreferences?.showLunar === true;
+    }
+
+    function lunarDay(value) {
+        const date = value instanceof Date ? value : parseDate(value);
+        if (!date) return '';
+        if (!lunarDayFormatter) {
+            lunarDayFormatter = new Intl.DateTimeFormat('zh-CN-u-ca-chinese', {
+                day: 'numeric',
+            });
+        }
+        const dayPart = lunarDayFormatter.formatToParts(date).find(part => part.type === 'day');
+        const day = Number(dayPart?.value);
+        return lunarDayNames[day] || lunarDayFormatter.format(date).replace(/日$/, '');
+    }
+
+    function lunarDate(value) {
+        const date = value instanceof Date ? value : parseDate(value);
+        if (!date) return '';
+        if (!lunarMonthFormatter) {
+            lunarMonthFormatter = new Intl.DateTimeFormat('zh-CN-u-ca-chinese', {
+                month: 'long',
+            });
+        }
+        return `${lunarMonthFormatter.format(date)}${lunarDay(date)}`;
     }
 
     function syncDate(input) {
@@ -385,6 +840,7 @@
         const initial = selectedDate || new Date();
         let viewYear = initial.getFullYear();
         let viewMonth = initial.getMonth();
+        let quickMode = false;
 
         function selectDate(value) {
             if (!dateAllowed(input, value)) return;
@@ -393,7 +849,63 @@
             closePopover({ restoreFocus: true });
         }
 
-        function render() {
+        function createFooter() {
+            const footer = document.createElement('div');
+            footer.className = 'ui-calendar-footer';
+            const lunarToggle = document.createElement('button');
+            lunarToggle.type = 'button';
+            lunarToggle.className = 'ui-calendar-lunar-toggle';
+            lunarToggle.setAttribute('role', 'switch');
+            lunarToggle.setAttribute('aria-checked', String(showLunarDates()));
+            lunarToggle.setAttribute('aria-label', '在日期下方显示农历');
+            const lunarLabel = document.createElement('span');
+            lunarLabel.textContent = '农历';
+            const lunarSwitch = document.createElement('span');
+            lunarSwitch.className = 'ui-calendar-lunar-switch';
+            lunarSwitch.setAttribute('aria-hidden', 'true');
+            const lunarThumb = document.createElement('span');
+            lunarThumb.className = 'ui-calendar-lunar-thumb';
+            lunarSwitch.appendChild(lunarThumb);
+            lunarToggle.append(lunarLabel, lunarSwitch);
+            lunarToggle.addEventListener('click', async () => {
+                if (lunarToggle.disabled) return;
+                const next = !showLunarDates();
+                lunarToggle.disabled = true;
+                lunarToggle.setAttribute('aria-busy', 'true');
+                try {
+                    await window.AppPreferences?.setLunarPersisted(next);
+                    if (popover.hidden || activeTrigger !== trigger) return;
+                    render('lunar');
+                } catch (error) {
+                    lunarToggle.disabled = false;
+                    lunarToggle.removeAttribute('aria-busy');
+                    focusWithoutScroll(lunarToggle);
+                    window.showToast?.(error.message || '保存农历设置失败', 'error');
+                }
+            });
+
+            const actions = document.createElement('div');
+            actions.className = 'ui-calendar-footer-actions';
+            const todayButton = document.createElement('button');
+            todayButton.type = 'button';
+            todayButton.className = 'ui-calendar-action';
+            todayButton.textContent = '今天';
+            todayButton.addEventListener('click', () => selectDate(formatDateInput(new Date())));
+            const clearButton = document.createElement('button');
+            clearButton.type = 'button';
+            clearButton.className = 'ui-calendar-action';
+            clearButton.textContent = '清除';
+            clearButton.addEventListener('click', () => {
+                setNativeValue(input, '');
+                syncDate(input);
+                closePopover({ restoreFocus: true });
+            });
+            actions.append(todayButton, clearButton);
+            footer.append(lunarToggle, actions);
+            return footer;
+        }
+
+        function renderDate(focusTarget = 'selected') {
             const calendar = document.createElement('div');
             calendar.className = 'ui-calendar';
 
@@ -404,9 +916,14 @@
             previous.className = 'ui-calendar-nav';
             previous.setAttribute('aria-label', '上个月');
             previous.append(icon('chevron-left'));
-            const title = document.createElement('div');
-            title.className = 'ui-calendar-title';
-            title.textContent = `${viewYear}年${viewMonth + 1}月`;
+            const title = document.createElement('button');
+            title.type = 'button';
+            title.className = 'ui-calendar-title ui-calendar-title-button';
+            title.setAttribute('aria-expanded', 'false');
+            title.setAttribute('aria-label', `快速调整年月，当前 ${viewYear}年${viewMonth + 1}月`);
+            const titleText = document.createElement('span');
+            titleText.textContent = `${viewYear}年${viewMonth + 1}月`;
+            title.append(titleText, icon('chevron-down'));
             const next = document.createElement('button');
             next.type = 'button';
             next.className = 'ui-calendar-nav';
@@ -418,7 +935,7 @@
                     viewMonth = 11;
                     viewYear -= 1;
                 }
-                render();
+                renderDate('previous');
             });
             next.addEventListener('click', () => {
                 viewMonth += 1;
@@ -426,7 +943,11 @@
                     viewMonth = 0;
                     viewYear += 1;
                 }
-                render();
+                renderDate('next');
+            });
+            title.addEventListener('click', () => {
+                quickMode = true;
+                renderQuick('year');
             });
             header.append(previous, title, next);
 
@@ -440,6 +961,8 @@
 
             const grid = document.createElement('div');
             grid.className = 'ui-calendar-grid';
+            grid.setAttribute('role', 'group');
+            grid.setAttribute('aria-label', `${viewYear}年${viewMonth + 1}月`);
             const firstDay = new Date(viewYear, viewMonth, 1);
             const offset = (firstDay.getDay() + 6) % 7;
             for (let i = 0; i < offset; i += 1) {
@@ -455,50 +978,214 @@
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.className = 'ui-calendar-day';
-                button.textContent = String(day);
-                button.setAttribute('aria-label', formatDateDisplay(value));
+                const dayNumber = document.createElement('span');
+                dayNumber.className = 'ui-calendar-day-number';
+                dayNumber.textContent = String(day);
+                button.appendChild(dayNumber);
+                if (showLunarDates()) {
+                    const lunar = document.createElement('span');
+                    lunar.className = 'ui-calendar-lunar';
+                    lunar.textContent = lunarDay(value);
+                    button.appendChild(lunar);
+                }
+                const fullLunar = showLunarDates() ? lunarDate(value) : '';
+                button.setAttribute(
+                    'aria-label',
+                    `${formatDateDisplay(value)}${fullLunar ? `，农历${fullLunar}` : ''}`
+                );
+                button.setAttribute('aria-pressed', String(value === input.value));
                 button.classList.toggle('is-today', value === today);
                 button.classList.toggle('is-selected', value === input.value);
                 button.disabled = !dateAllowed(input, value);
                 button.addEventListener('click', () => selectDate(value));
                 grid.appendChild(button);
             }
+            while (grid.children.length < 42) {
+                const blank = document.createElement('span');
+                blank.className = 'ui-calendar-blank';
+                blank.setAttribute('aria-hidden', 'true');
+                grid.appendChild(blank);
+            }
 
-            const footer = document.createElement('div');
-            footer.className = 'ui-calendar-footer';
-            const todayButton = document.createElement('button');
-            todayButton.type = 'button';
-            todayButton.className = 'ui-calendar-action';
-            todayButton.textContent = '今天';
-            todayButton.addEventListener('click', () => selectDate(today));
-            const clearButton = document.createElement('button');
-            clearButton.type = 'button';
-            clearButton.className = 'ui-calendar-action';
-            clearButton.textContent = '清除';
-            clearButton.addEventListener('click', () => {
-                setNativeValue(input, '');
-                syncDate(input);
-                closePopover({ restoreFocus: true });
-            });
-            footer.append(todayButton, clearButton);
-
-            calendar.append(header, weekdays, grid, footer);
+            calendar.append(header, weekdays, grid, createFooter());
             popover.replaceChildren(calendar);
             popover.setAttribute('role', 'dialog');
+            popover.setAttribute('aria-label', '选择日期');
             refreshIcons(popover);
-            positionPopover(trigger, 316);
+            positionPopover(trigger, activePlacement);
             requestAnimationFrame(() => {
+                if (popover.hidden || activeTrigger !== trigger) return;
                 const selected = popover.querySelector('.ui-calendar-day.is-selected:not(:disabled)');
                 const current = popover.querySelector('.ui-calendar-day.is-today:not(:disabled)');
-                (selected || current || popover.querySelector('.ui-calendar-day:not(:disabled)'))?.focus();
+                const navigation = focusTarget === 'previous'
+                    ? popover.querySelector('.ui-calendar-nav[aria-label="上个月"]')
+                    : focusTarget === 'next'
+                        ? popover.querySelector('.ui-calendar-nav[aria-label="下个月"]')
+                        : focusTarget === 'title'
+                            ? popover.querySelector('.ui-calendar-title-button')
+                            : focusTarget === 'lunar'
+                                ? popover.querySelector('.ui-calendar-lunar-toggle')
+                                : null;
+                focusWithoutScroll(
+                    navigation
+                    || selected
+                    || current
+                    || popover.querySelector('.ui-calendar-day:not(:disabled)')
+                );
             });
+        }
+
+        function renderQuick(focusTarget = 'year') {
+            const calendar = document.createElement('div');
+            calendar.className = 'ui-calendar ui-calendar-quick';
+
+            const header = document.createElement('div');
+            header.className = 'ui-calendar-header';
+            const back = document.createElement('button');
+            back.type = 'button';
+            back.className = 'ui-calendar-nav';
+            back.setAttribute('aria-label', '返回日期选择');
+            back.append(icon('chevron-left'));
+            back.addEventListener('click', () => {
+                quickMode = false;
+                renderDate('title');
+            });
+            const title = document.createElement('div');
+            title.className = 'ui-calendar-title';
+            title.textContent = '调整年月';
+            const spacer = document.createElement('span');
+            spacer.className = 'ui-calendar-nav-spacer';
+            spacer.setAttribute('aria-hidden', 'true');
+            header.append(back, title, spacer);
+
+            const body = document.createElement('div');
+            body.className = 'ui-calendar-quick-body';
+
+            const yearList = document.createElement('div');
+            yearList.className = 'ui-calendar-year-list';
+            yearList.setAttribute('role', 'listbox');
+            yearList.setAttribute('aria-label', '年份');
+            const currentYear = new Date().getFullYear();
+            const firstYear = Math.min(1900, currentYear - 100);
+            const lastYear = Math.max(2100, currentYear + 20);
+            for (let year = firstYear; year <= lastYear; year += 1) {
+                const yearButton = document.createElement('button');
+                yearButton.type = 'button';
+                yearButton.className = 'ui-calendar-year-option';
+                yearButton.textContent = String(year);
+                yearButton.dataset.calendarYear = String(year);
+                yearButton.tabIndex = year === viewYear ? 0 : -1;
+                yearButton.setAttribute('role', 'option');
+                yearButton.setAttribute('aria-selected', String(year === viewYear));
+                yearButton.classList.toggle('is-selected', year === viewYear);
+                yearButton.addEventListener('click', () => {
+                    viewYear = year;
+                    renderQuick('year');
+                });
+                yearList.appendChild(yearButton);
+            }
+            yearList.addEventListener('keydown', event => {
+                if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+                event.preventDefault();
+                const options = [...yearList.querySelectorAll('[data-calendar-year]')];
+                const current = options.indexOf(document.activeElement);
+                let next = current;
+                if (event.key === 'Home') next = 0;
+                if (event.key === 'End') next = options.length - 1;
+                if (event.key === 'ArrowDown') next = Math.min(options.length - 1, current + 1);
+                if (event.key === 'ArrowUp') next = Math.max(0, current - 1);
+                focusWithoutScroll(options[next]);
+            });
+            yearList.addEventListener('focusin', event => {
+                const focused = event.target.closest('[data-calendar-year]');
+                if (!focused) return;
+                yearList.querySelectorAll('[data-calendar-year]').forEach(option => {
+                    option.tabIndex = option === focused ? 0 : -1;
+                });
+            });
+
+            const monthGrid = document.createElement('div');
+            monthGrid.className = 'ui-calendar-month-grid';
+            monthGrid.setAttribute('role', 'group');
+            monthGrid.setAttribute('aria-label', '月份');
+            for (let month = 0; month < 12; month += 1) {
+                const monthButton = document.createElement('button');
+                monthButton.type = 'button';
+                monthButton.className = 'ui-calendar-month-option';
+                monthButton.textContent = `${month + 1}月`;
+                monthButton.dataset.calendarMonth = String(month);
+                monthButton.tabIndex = month === viewMonth ? 0 : -1;
+                monthButton.setAttribute('aria-pressed', String(month === viewMonth));
+                monthButton.classList.toggle('is-selected', month === viewMonth);
+                monthButton.addEventListener('click', () => {
+                    viewMonth = month;
+                    quickMode = false;
+                    renderDate('selected');
+                });
+                monthGrid.appendChild(monthButton);
+            }
+            monthGrid.addEventListener('keydown', event => {
+                if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
+                    return;
+                }
+                event.preventDefault();
+                const options = [...monthGrid.querySelectorAll('[data-calendar-month]')];
+                const current = options.indexOf(document.activeElement);
+                const offsets = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -3, ArrowDown: 3 };
+                let next = current;
+                if (event.key === 'Home') next = 0;
+                if (event.key === 'End') next = options.length - 1;
+                if (event.key in offsets) next = Math.min(options.length - 1, Math.max(0, current + offsets[event.key]));
+                focusWithoutScroll(options[next]);
+            });
+            monthGrid.addEventListener('focusin', event => {
+                const focused = event.target.closest('[data-calendar-month]');
+                if (!focused) return;
+                monthGrid.querySelectorAll('[data-calendar-month]').forEach(option => {
+                    option.tabIndex = option === focused ? 0 : -1;
+                });
+            });
+
+            body.append(yearList, monthGrid);
+            calendar.append(header, body, createFooter());
+            popover.replaceChildren(calendar);
+            popover.setAttribute('role', 'dialog');
+            popover.setAttribute('aria-label', '快速调整年月');
+            refreshIcons(popover);
+            positionPopover(trigger, activePlacement);
+            requestAnimationFrame(() => {
+                if (popover.hidden || activeTrigger !== trigger) return;
+                const selectedYear = popover.querySelector('.ui-calendar-year-option.is-selected');
+                if (selectedYear) {
+                    yearList.scrollTop = Math.max(
+                        0,
+                        selectedYear.offsetTop - (yearList.clientHeight - selectedYear.offsetHeight) / 2
+                    );
+                }
+                const selectedMonth = popover.querySelector('.ui-calendar-month-option.is-selected');
+                const target = focusTarget === 'back'
+                    ? back
+                    : focusTarget === 'month'
+                        ? selectedMonth
+                        : focusTarget === 'lunar'
+                            ? popover.querySelector('.ui-calendar-lunar-toggle')
+                            : selectedYear || selectedMonth;
+                focusWithoutScroll(target);
+            });
+        }
+
+        function render(focusTarget = 'selected') {
+            if (quickMode) renderQuick(focusTarget);
+            else renderDate(focusTarget);
         }
 
         popover.replaceChildren();
         popover.hidden = false;
         popover.setAttribute('role', 'dialog');
+        popover.setAttribute('aria-label', '选择日期');
         activeTrigger = trigger;
         activeControl = input;
+        activePlacement = { width: datePickerWidth };
         trigger.setAttribute('aria-expanded', 'true');
         trigger.classList.add('is-open');
         render();
@@ -633,7 +1320,7 @@
         function selectIndex(nextIndex, smooth) {
             applyIndex(nextIndex);
             scrollToIndex(nextIndex, smooth ? 'smooth' : 'auto');
-            list.focus({ preventScroll: true });
+            focusWithoutScroll(list);
         }
 
         function stepSelection(delta) {
@@ -870,10 +1557,12 @@
         if (root.matches?.('input[type="date"].input-field:not([data-ui-enhanced])')) enhanceDate(root);
         if (root.matches?.('input[type="time"].input-field:not([data-ui-enhanced])')) enhanceTime(root);
         if (root.matches?.('input[type="file"].input-field:not([data-ui-enhanced])')) enhanceFile(root);
+        if (root.matches?.('input[type="color"].input-field:not([data-ui-enhanced])')) enhanceColor(root);
         root.querySelectorAll('select:not([data-ui-enhanced])').forEach(enhanceSelect);
         root.querySelectorAll('input[type="date"].input-field:not([data-ui-enhanced])').forEach(enhanceDate);
         root.querySelectorAll('input[type="time"].input-field:not([data-ui-enhanced])').forEach(enhanceTime);
         root.querySelectorAll('input[type="file"].input-field:not([data-ui-enhanced])').forEach(enhanceFile);
+        root.querySelectorAll('input[type="color"].input-field:not([data-ui-enhanced])').forEach(enhanceColor);
     }
 
     const observer = new MutationObserver(records => {
@@ -883,11 +1572,11 @@
                     if (node.nodeType === Node.ELEMENT_NODE) enhanceTree(node);
                     if (node.nodeType === Node.ELEMENT_NODE && node.matches?.('select[data-ui-enhanced="select"]')) queueRefresh(node);
                 });
-                const select = record.target.closest?.('select[data-ui-enhanced="select"]');
+                const select = record.target.closest?.('select[data-ui-enhanced="select"], select[data-ui-enhanced="multiple"]');
                 if (select) queueRefresh(select);
             } else if (record.type === 'attributes') {
                 const control = record.target;
-                if (control.matches?.('select, input[type="date"], input[type="time"], input[type="file"]')) {
+                if (control.matches?.('select, input[type="date"], input[type="time"], input[type="file"], input[type="color"]')) {
                     queueRefresh(control);
                 }
             }
@@ -907,10 +1596,10 @@
         }
     });
 
-    window.addEventListener('resize', () => closePopover());
+    window.addEventListener('resize', schedulePopoverReposition);
     window.addEventListener('scroll', event => {
         if (popover.contains(event.target)) return;
-        closePopover();
+        schedulePopoverReposition();
     }, true);
     document.addEventListener('reset', event => {
         const form = event.target;
@@ -936,6 +1625,8 @@
         refresh: queueRefresh,
         setValue: setNativeValue,
         enhance: enhanceTree,
+        lunarDay,
+        lunarDate,
     };
 
     if (document.readyState === 'loading') {

@@ -16,7 +16,9 @@ let _growthHistoryVisibleCount = 5;
 let _growthTableExpanded = false;
 let _trendPopoverTrigger = null;
 let _trendPopoverTimer = null;
+let _trendPopoverPositionFrame = 0;
 let _trendCalendarCursor = null;
+let _trendCalendarView = 'date';
 
 const GROWTH_MODE_STORAGE_KEY = 'baby-tracker-growth-mode';
 const GROWTH_TABLE_STORAGE_KEY = 'baby-tracker-growth-table-open';
@@ -42,6 +44,11 @@ function initTrends() {
 }
 
 document.addEventListener('DOMContentLoaded', initTrends);
+document.addEventListener('baby-tracker:baby-changed', () => {
+    if (!document.getElementById('trends-page')) return;
+    loadTrends();
+    loadGrowthHistory();
+});
 
 function setDefaultDates() {
     const today = getLocalDate();
@@ -147,7 +154,7 @@ function updateGrowthDaysDisplay() {
     const display = document.getElementById('growth-days-display');
     const select = document.getElementById('growth-days');
     if (display && select) {
-        display.textContent = select.options[select.selectedIndex]?.text || '30天';
+        display.textContent = select.options[select.selectedIndex]?.text || '半年';
     }
 }
 
@@ -240,6 +247,7 @@ function openRangePopover(trigger, selectID) {
 
     showTrendPopover(trigger, content, 168, 'listbox', title);
     popover.onclick = event => {
+        event.stopPropagation();
         const option = event.target.closest('[data-range-value]');
         if (!option) return;
         select.value = option.dataset.rangeValue;
@@ -268,6 +276,7 @@ function openDatePopover(trigger, inputID) {
     const input = document.getElementById(inputID);
     if (!input) return;
     _trendCalendarCursor = parseDateKey(input.value) || new Date();
+    _trendCalendarView = 'date';
     renderDatePopover(trigger, inputID, 'selected');
 }
 
@@ -281,53 +290,80 @@ function renderDatePopover(trigger, inputID, focusTarget) {
     const cursor = _trendCalendarCursor || selectedDate || todayDate;
     const year = cursor.getFullYear();
     const month = cursor.getMonth();
+    const title = trigger.dataset.popoverTitle || '选择日期';
+    if (_trendCalendarView === 'quick') {
+        renderQuickDatePopover(trigger, inputID, focusTarget, year, month, title);
+        return;
+    }
+
     const firstDay = new Date(year, month, 1);
     const daysInMonth = new Date(year, month + 1, 0).getDate();
     const cells = [];
-    for (let index = 0; index < firstDay.getDay(); index += 1) {
-        cells.push('<span class="trend-calendar-blank" aria-hidden="true"></span>');
+    const offset = (firstDay.getDay() + 6) % 7;
+    for (let index = 0; index < offset; index += 1) {
+        cells.push('<span class="ui-calendar-blank" aria-hidden="true"></span>');
     }
     for (let day = 1; day <= daysInMonth; day += 1) {
         const date = new Date(year, month, day);
         const key = toDateKey(date);
         const selected = selectedDate && toDateKey(selectedDate) === key;
         const isToday = toDateKey(todayDate) === key;
+        const lunar = lunarDayLabel(key);
+        const fullLunar = lunar ? lunarDateLabel(key) : '';
         cells.push(`
-            <button type="button" class="trend-calendar-day ${selected ? 'is-selected' : ''} ${isToday ? 'is-today' : ''}"
-                data-calendar-date="${key}" aria-label="${year}年${month + 1}月${day}日"
-                aria-pressed="${String(Boolean(selected))}">${day}</button>
+            <button type="button" class="ui-calendar-day ${selected ? 'is-selected' : ''} ${isToday ? 'is-today' : ''}"
+                data-calendar-date="${key}" aria-label="${year}年${month + 1}月${day}日${fullLunar ? `，农历${fullLunar}` : ''}"
+                aria-pressed="${String(Boolean(selected))}">
+                <span class="ui-calendar-day-number">${day}</span>
+                ${lunar ? `<span class="ui-calendar-lunar">${esc(lunar)}</span>` : ''}
+            </button>
         `);
     }
+    while (cells.length < 42) {
+        cells.push('<span class="ui-calendar-blank" aria-hidden="true"></span>');
+    }
 
-    const title = trigger.dataset.popoverTitle || '选择日期';
     const content = `
-        <div class="trend-calendar-header">
-            <button type="button" class="trend-calendar-nav" data-calendar-action="prev" aria-label="上个月">
-                <i data-lucide="chevron-left" class="h-4 w-4"></i>
-            </button>
-            <strong class="trend-calendar-title">${year}年${month + 1}月</strong>
-            <button type="button" class="trend-calendar-nav" data-calendar-action="next" aria-label="下个月">
-                <i data-lucide="chevron-right" class="h-4 w-4"></i>
-            </button>
-        </div>
-        <div class="trend-calendar-weekdays" aria-hidden="true">
-            <span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span>
-        </div>
-        <div class="trend-calendar-grid" role="grid" aria-label="${year}年${month + 1}月">
-            ${cells.join('')}
-        </div>
-        <div class="trend-calendar-footer">
-            <button type="button" class="trend-text-button" data-calendar-action="today">今天</button>
-            <button type="button" class="trend-text-button" data-calendar-action="cancel">取消</button>
+        <div class="ui-calendar">
+            <div class="ui-calendar-header">
+                <button type="button" class="ui-calendar-nav" data-calendar-action="prev" aria-label="上个月">
+                    <i data-lucide="chevron-left" class="h-4 w-4"></i>
+                </button>
+                <button type="button" class="ui-calendar-title ui-calendar-title-button"
+                    data-calendar-action="quick" aria-expanded="false"
+                    aria-label="快速调整年月，当前 ${year}年${month + 1}月">
+                    <span>${year}年${month + 1}月</span>
+                    <i data-lucide="chevron-down" class="h-3 w-3"></i>
+                </button>
+                <button type="button" class="ui-calendar-nav" data-calendar-action="next" aria-label="下个月">
+                    <i data-lucide="chevron-right" class="h-4 w-4"></i>
+                </button>
+            </div>
+            <div class="ui-calendar-weekdays" aria-hidden="true">
+                <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span>
+            </div>
+            <div class="ui-calendar-grid" role="group" aria-label="${year}年${month + 1}月">
+                ${cells.join('')}
+            </div>
+            <div class="ui-calendar-footer">
+                <button type="button" class="ui-calendar-action" data-calendar-action="today">今天</button>
+                <button type="button" class="ui-calendar-action" data-calendar-action="cancel">取消</button>
+            </div>
         </div>
     `;
 
-    showTrendPopover(trigger, content, 292, 'dialog', title);
+    showTrendPopover(trigger, content, 320, 'dialog', title);
     popover.onclick = event => {
+        event.stopPropagation();
         const action = event.target.closest('[data-calendar-action]')?.dataset.calendarAction;
         if (action === 'prev' || action === 'next') {
             _trendCalendarCursor = new Date(year, month + (action === 'next' ? 1 : -1), 1);
             renderDatePopover(trigger, inputID, action);
+            return;
+        }
+        if (action === 'quick') {
+            _trendCalendarView = 'quick';
+            renderDatePopover(trigger, inputID, 'year');
             return;
         }
         if (action === 'today') {
@@ -358,11 +394,156 @@ function renderDatePopover(trigger, inputID, focusTarget) {
         let target = null;
         if (focusTarget === 'prev' || focusTarget === 'next') {
             target = popover.querySelector(`[data-calendar-action="${focusTarget}"]`);
+        } else if (focusTarget === 'title') {
+            target = popover.querySelector('[data-calendar-action="quick"]');
         } else {
-            target = popover.querySelector('.trend-calendar-day.is-selected')
-                || popover.querySelector('.trend-calendar-day.is-today')
+            target = popover.querySelector('.ui-calendar-day.is-selected')
+                || popover.querySelector('.ui-calendar-day.is-today')
                 || popover.querySelector('[data-calendar-date]');
         }
+        target?.focus({ preventScroll: true });
+    });
+}
+
+function renderQuickDatePopover(trigger, inputID, focusTarget, year, month, title) {
+    const popover = document.getElementById('trend-popover');
+    const input = document.getElementById(inputID);
+    if (!popover || !input) return;
+
+    const currentYear = new Date().getFullYear();
+    const firstYear = Math.min(1900, currentYear - 100);
+    const lastYear = Math.max(2100, currentYear + 20);
+    const years = [];
+    for (let optionYear = firstYear; optionYear <= lastYear; optionYear += 1) {
+        const selected = optionYear === year;
+        years.push(`
+            <button type="button" class="ui-calendar-year-option ${selected ? 'is-selected' : ''}"
+                role="option" aria-selected="${String(selected)}"
+                tabindex="${selected ? '0' : '-1'}"
+                data-calendar-year="${optionYear}">${optionYear}</button>
+        `);
+    }
+    const months = Array.from({ length: 12 }, (_, optionMonth) => {
+        const selected = optionMonth === month;
+        return `
+            <button type="button" class="ui-calendar-month-option ${selected ? 'is-selected' : ''}"
+                aria-pressed="${String(selected)}" tabindex="${selected ? '0' : '-1'}"
+                data-calendar-month="${optionMonth}">${optionMonth + 1}月</button>
+        `;
+    });
+    const content = `
+        <div class="ui-calendar ui-calendar-quick">
+            <div class="ui-calendar-header">
+                <button type="button" class="ui-calendar-nav" data-calendar-action="back" aria-label="返回日期选择">
+                    <i data-lucide="chevron-left" class="h-4 w-4"></i>
+                </button>
+                <strong class="ui-calendar-title">调整年月</strong>
+                <span class="ui-calendar-nav-spacer" aria-hidden="true"></span>
+            </div>
+            <div class="ui-calendar-quick-body">
+                <div class="ui-calendar-year-list" role="listbox" aria-label="年份">
+                    ${years.join('')}
+                </div>
+                <div class="ui-calendar-month-grid" role="group" aria-label="月份">
+                    ${months.join('')}
+                </div>
+            </div>
+            <div class="ui-calendar-footer">
+                <button type="button" class="ui-calendar-action" data-calendar-action="today">今天</button>
+                <button type="button" class="ui-calendar-action" data-calendar-action="cancel">取消</button>
+            </div>
+        </div>
+    `;
+
+    showTrendPopover(trigger, content, 320, 'dialog', title);
+    popover.onclick = event => {
+        event.stopPropagation();
+        const action = event.target.closest('[data-calendar-action]')?.dataset.calendarAction;
+        if (action === 'back') {
+            _trendCalendarView = 'date';
+            renderDatePopover(trigger, inputID, 'title');
+            return;
+        }
+        if (action === 'today') {
+            commitCalendarDate(input, toDateKey(new Date()), trigger);
+            return;
+        }
+        if (action === 'cancel') {
+            closeTrendPopover(true);
+            return;
+        }
+        const yearOption = event.target.closest('[data-calendar-year]');
+        if (yearOption) {
+            _trendCalendarCursor = new Date(Number(yearOption.dataset.calendarYear), month, 1);
+            renderDatePopover(trigger, inputID, 'year');
+            return;
+        }
+        const monthOption = event.target.closest('[data-calendar-month]');
+        if (monthOption) {
+            _trendCalendarCursor = new Date(year, Number(monthOption.dataset.calendarMonth), 1);
+            _trendCalendarView = 'date';
+            renderDatePopover(trigger, inputID, 'selected');
+        }
+    };
+    popover.onkeydown = event => {
+        const yearList = popover.querySelector('.ui-calendar-year-list');
+        const monthGrid = popover.querySelector('.ui-calendar-month-grid');
+        if (event.target.matches('[data-calendar-year]')
+            && ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
+            event.preventDefault();
+            const options = [...yearList.querySelectorAll('[data-calendar-year]')];
+            const current = options.indexOf(document.activeElement);
+            let next = current;
+            if (event.key === 'Home') next = 0;
+            if (event.key === 'End') next = options.length - 1;
+            if (event.key === 'ArrowDown') next = Math.min(options.length - 1, current + 1);
+            if (event.key === 'ArrowUp') next = Math.max(0, current - 1);
+            options[next]?.focus({ preventScroll: true });
+            return;
+        }
+        if (event.target.matches('[data-calendar-month]')
+            && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
+            event.preventDefault();
+            const options = [...monthGrid.querySelectorAll('[data-calendar-month]')];
+            const current = options.indexOf(document.activeElement);
+            const offsets = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -3, ArrowDown: 3 };
+            let next = current;
+            if (event.key === 'Home') next = 0;
+            if (event.key === 'End') next = options.length - 1;
+            if (event.key in offsets) next = Math.min(options.length - 1, Math.max(0, current + offsets[event.key]));
+            options[next]?.focus({ preventScroll: true });
+        }
+    };
+    popover.querySelector('.ui-calendar-year-list').addEventListener('focusin', event => {
+        const focused = event.target.closest('[data-calendar-year]');
+        if (!focused) return;
+        popover.querySelectorAll('[data-calendar-year]').forEach(option => {
+            option.tabIndex = option === focused ? 0 : -1;
+        });
+    });
+    popover.querySelector('.ui-calendar-month-grid').addEventListener('focusin', event => {
+        const focused = event.target.closest('[data-calendar-month]');
+        if (!focused) return;
+        popover.querySelectorAll('[data-calendar-month]').forEach(option => {
+            option.tabIndex = option === focused ? 0 : -1;
+        });
+    });
+    requestAnimationFrame(() => {
+        if (popover.hidden || _trendPopoverTrigger !== trigger) return;
+        const yearList = popover.querySelector('.ui-calendar-year-list');
+        const selectedYear = popover.querySelector('.ui-calendar-year-option.is-selected');
+        if (selectedYear) {
+            yearList.scrollTop = Math.max(
+                0,
+                selectedYear.offsetTop - (yearList.clientHeight - selectedYear.offsetHeight) / 2
+            );
+        }
+        const selectedMonth = popover.querySelector('.ui-calendar-month-option.is-selected');
+        const target = focusTarget === 'back'
+            ? popover.querySelector('[data-calendar-action="back"]')
+            : focusTarget === 'month'
+                ? selectedMonth
+                : selectedYear || selectedMonth;
         target?.focus({ preventScroll: true });
     });
 }
@@ -378,9 +559,12 @@ function showTrendPopover(trigger, content, preferredWidth, role, label) {
     const popover = document.getElementById('trend-popover');
     if (!popover) return;
     clearTimeout(_trendPopoverTimer);
-    closeTrendPopover();
+    const wasOpen = _trendPopoverTrigger === trigger
+        && !popover.hidden
+        && !popover.classList.contains('is-hidden');
+    if (!wasOpen) closeTrendPopover();
     _trendPopoverTrigger = trigger;
-    popover.className = 'trend-popover';
+    popover.className = wasOpen ? 'trend-popover is-open' : 'trend-popover';
     popover.innerHTML = content;
     popover.setAttribute('role', role);
     popover.setAttribute('aria-label', label);
@@ -388,9 +572,10 @@ function showTrendPopover(trigger, content, preferredWidth, role, label) {
     trigger.classList.add('is-open');
     trigger.setAttribute('aria-expanded', 'true');
     lucide.createIcons();
+    positionTrendPopover(trigger, preferredWidth);
+    if (wasOpen) return;
     requestAnimationFrame(() => {
-        positionTrendPopover(trigger, preferredWidth);
-        popover.classList.add('is-open');
+        if (_trendPopoverTrigger === trigger) popover.classList.add('is-open');
     });
 }
 
@@ -399,6 +584,10 @@ function closeTrendPopover(restoreFocus = false) {
     const popover = document.getElementById('trend-popover');
     if (!popover) return;
     clearTimeout(_trendPopoverTimer);
+    if (_trendPopoverPositionFrame) {
+        cancelAnimationFrame(_trendPopoverPositionFrame);
+        _trendPopoverPositionFrame = 0;
+    }
     if (trigger) {
         trigger.classList.remove('is-open');
         trigger.setAttribute('aria-expanded', 'false');
@@ -420,23 +609,48 @@ function closeTrendPopover(restoreFocus = false) {
 function positionTrendPopover(trigger, preferredWidth) {
     const popover = document.getElementById('trend-popover');
     if (!popover) return;
-    const margin = 12;
-    const gap = 8;
+    const margin = 8;
+    const gap = 6;
     const rect = trigger.getBoundingClientRect();
-    const width = Math.min(preferredWidth, window.innerWidth - margin * 2);
+    const viewport = window.visualViewport;
+    const viewportLeft = viewport?.offsetLeft || 0;
+    const viewportTop = viewport?.offsetTop || 0;
+    const viewportRight = viewportLeft + (viewport?.width || window.innerWidth);
+    const viewportBottom = viewportTop + (viewport?.height || window.innerHeight);
+    const triggerVisible = rect.right >= viewportLeft
+        && rect.left <= viewportRight
+        && rect.bottom >= viewportTop
+        && rect.top <= viewportBottom;
+    if (!triggerVisible) {
+        closeTrendPopover();
+        return;
+    }
+    const viewportWidth = viewport?.width || window.innerWidth;
+    const width = Math.min(preferredWidth, viewportWidth - margin * 2);
     popover.style.width = `${width}px`;
     popover.style.left = '0px';
     popover.style.top = '0px';
     const height = popover.offsetHeight;
     let left = rect.right - width;
-    left = Math.min(window.innerWidth - width - margin, Math.max(margin, left));
+    left = Math.min(viewportRight - width - margin, Math.max(viewportLeft + margin, left));
     let top = rect.bottom + gap;
-    if (top + height > window.innerHeight - margin) {
+    if (top + height > viewportBottom - margin) {
         top = rect.top - height - gap;
     }
-    top = Math.max(margin, top);
+    top = Math.max(viewportTop + margin, top);
     popover.style.left = `${Math.round(left)}px`;
     popover.style.top = `${Math.round(top)}px`;
+}
+
+function scheduleTrendPopoverReposition() {
+    if (!_trendPopoverTrigger || _trendPopoverPositionFrame) return;
+    _trendPopoverPositionFrame = requestAnimationFrame(() => {
+        _trendPopoverPositionFrame = 0;
+        if (!_trendPopoverTrigger) return;
+        const popover = document.getElementById('trend-popover');
+        const width = Number.parseFloat(popover?.style.width) || 168;
+        positionTrendPopover(_trendPopoverTrigger, width);
+    });
 }
 
 function parseDateKey(value) {
@@ -453,6 +667,16 @@ function toDateKey(date) {
     return `${year}-${month}-${day}`;
 }
 
+function lunarDayLabel(value) {
+    if (window.AppPreferences?.showLunar !== true) return '';
+    return window.ThemeControls?.lunarDay?.(value) || '';
+}
+
+function lunarDateLabel(value) {
+    if (window.AppPreferences?.showLunar !== true) return '';
+    return window.ThemeControls?.lunarDate?.(value) || '';
+}
+
 document.addEventListener('click', event => {
     if (!_trendPopoverTrigger) return;
     const popover = document.getElementById('trend-popover');
@@ -466,13 +690,8 @@ document.addEventListener('keydown', event => {
     closeTrendPopover(true);
 });
 
-window.addEventListener('resize', () => closeTrendPopover());
-window.addEventListener('scroll', () => {
-    if (!_trendPopoverTrigger) return;
-    const popover = document.getElementById('trend-popover');
-    const width = Number.parseFloat(popover?.style.width) || 168;
-    positionTrendPopover(_trendPopoverTrigger, width);
-}, { capture: true, passive: true });
+window.addEventListener('resize', scheduleTrendPopoverReposition);
+window.addEventListener('scroll', scheduleTrendPopoverReposition, { capture: true, passive: true });
 
 // ── Data loading ──────────────────────────────────────────
 async function loadTrends() {
@@ -480,7 +699,7 @@ async function loadTrends() {
     const page = document.getElementById('trends-page');
     if (page) page.setAttribute('aria-busy', 'true');
 
-    const growthDays = document.getElementById('growth-days')?.value || '30';
+    const growthDays = document.getElementById('growth-days')?.value || '180';
     let url = `/api/stats/trends?growth_days=${encodeURIComponent(growthDays)}&mode=${trendsMode}`;
     if (trendsMode === 'hour') {
         const date = document.getElementById('trend-date')?.value;
@@ -509,7 +728,7 @@ async function loadTrends() {
 async function loadGrowthHistory() {
     const requestID = ++_growthLogLoadSequence;
     try {
-        const rows = await api('/api/growth-logs');
+        const rows = apiItems(await api('/api/growth-logs?pageSize=200'));
         if (requestID !== _growthLogLoadSequence) return;
         _growthLogs = sortGrowthRows(Array.isArray(rows) ? rows : []);
         renderGrowthTable(_growthLogs);
@@ -544,16 +763,24 @@ function setupThemeObserver() {
     });
     _trendsObserver.observe(document.documentElement, {
         attributes: true,
-        attributeFilter: ['data-theme'],
+        attributeFilter: ['data-theme', 'data-baby-color'],
     });
 }
 
 // ── Theme and chart helpers ───────────────────────────────
+function colorWithAlpha(color, alpha) {
+    const match = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(color || '').trim());
+    if (!match) return `rgba(0,229,160,${alpha})`;
+    return `rgba(${parseInt(match[1], 16)},${parseInt(match[2], 16)},${parseInt(match[3], 16)},${alpha})`;
+}
+
 function getThemeColors() {
     const light = document.documentElement.getAttribute('data-theme') === 'light';
+    const styles = getComputedStyle(document.documentElement);
+    const accent = styles.getPropertyValue('--c-accent').trim() || (light ? '#047857' : '#00e5a0');
     return {
-        accent: light ? '#059669' : '#00e5a0',
-        accentBg: light ? 'rgba(5,150,105,0.16)' : 'rgba(0,229,160,0.18)',
+        accent,
+        accentBg: colorWithAlpha(accent, light ? 0.16 : 0.18),
         height: light ? '#2563eb' : '#60a5fa',
         heightBg: light ? 'rgba(37,99,235,0.14)' : 'rgba(96,165,250,0.16)',
         blue: light ? '#2563eb' : '#60a5fa',
@@ -667,7 +894,7 @@ function formatCount(value, digits = 0) {
 function readGrowthMode() {
     try {
         const stored = localStorage.getItem(GROWTH_MODE_STORAGE_KEY);
-        return ['weight', 'height', 'both'].includes(stored) ? stored : 'both';
+        return ['weight', 'height', 'both', 'none'].includes(stored) ? stored : 'both';
     } catch {
         return 'both';
     }
@@ -681,11 +908,7 @@ function toggleGrowthMetric(kind) {
     if (!['weight', 'height'].includes(kind)) return;
     const showWeight = kind === 'weight' ? !growthMetricVisible('weight') : growthMetricVisible('weight');
     const showHeight = kind === 'height' ? !growthMetricVisible('height') : growthMetricVisible('height');
-    if (!showWeight && !showHeight) {
-        showToast('至少显示一条成长曲线');
-        return;
-    }
-    growthMode = showWeight && showHeight ? 'both' : showWeight ? 'weight' : 'height';
+    growthMode = showWeight && showHeight ? 'both' : showWeight ? 'weight' : showHeight ? 'height' : 'none';
     try {
         localStorage.setItem(GROWTH_MODE_STORAGE_KEY, growthMode);
     } catch {}
@@ -694,12 +917,19 @@ function toggleGrowthMetric(kind) {
 }
 
 function updateGrowthModeUI() {
+    const collapsed = growthMode === 'none';
     document.querySelectorAll('[data-growth-metric]').forEach(metric => {
         const kind = metric.dataset.growthMetric;
         const active = growthMetricVisible(kind);
         metric.classList.toggle('is-active', active);
         metric.setAttribute('aria-pressed', String(active));
     });
+    const panel = document.getElementById('growth-panel');
+    const shell = document.getElementById('growth-visual-shell');
+    panel?.classList.toggle('is-growth-collapsed', collapsed);
+    shell?.classList.toggle('is-collapsed', collapsed);
+    shell?.setAttribute('aria-hidden', String(collapsed));
+    shell?.toggleAttribute('inert', collapsed);
 }
 
 function getGrowthRows() {
@@ -757,6 +987,10 @@ function renderGrowthChart() {
     renderGrowthSummary(series);
 
     if (!canvas) return;
+    if (growthMode === 'none') {
+        setChartEmpty(canvas, empty, false);
+        return;
+    }
     const hasWeight = series.some(item => item.weight !== null);
     const hasHeight = series.some(item => item.height !== null);
     const hasData = hasWeight || hasHeight;
@@ -764,7 +998,7 @@ function renderGrowthChart() {
     if (!hasData) return;
 
     const context = canvas.getContext('2d');
-    const chartHeight = canvas.parentElement?.clientHeight || (compact ? 156 : 286);
+    const chartHeight = canvas.parentElement?.clientHeight || (compact ? 216 : 286);
     const weightGradient = context.createLinearGradient(0, 0, 0, chartHeight);
     weightGradient.addColorStop(0, colors.accentBg);
     weightGradient.addColorStop(1, 'rgba(0,0,0,0)');
@@ -892,8 +1126,15 @@ function renderGrowthChart() {
 }
 
 function syncGrowthChartMode(animate) {
+    if (growthMode === 'none') {
+        growthChartInstance = destroyChart(growthChartInstance);
+        return;
+    }
+    if (!growthChartInstance) {
+        if (trendsData) renderGrowthChart();
+        return;
+    }
     const chart = growthChartInstance;
-    if (!chart) return;
 
     const hasWeight = chart.data.datasets[0].data.some(value => value !== null);
     const hasHeight = chart.data.datasets[1].data.some(value => value !== null);
@@ -907,6 +1148,9 @@ function syncGrowthChartMode(animate) {
     chart.options.scales.yHeight.grid.drawOnChartArea = growthMode === 'height' || !hasWeight;
     chart.options.animation = animate ? chartAnimationOptions() : { duration: 0 };
     chart.update();
+    if (animate) {
+        setTimeout(() => growthChartInstance?.resize(), 360);
+    }
 }
 
 function renderGrowthSummary(series) {
@@ -1554,7 +1798,7 @@ async function saveGrowthLog(event) {
 
     try {
         await api(editing ? `/api/growth-logs/${_editingGrowthID}` : '/api/growth-logs', {
-            method: editing ? 'PUT' : 'POST',
+            method: editing ? 'PATCH' : 'POST',
             body: JSON.stringify(payload),
         });
         closeGrowthModal();

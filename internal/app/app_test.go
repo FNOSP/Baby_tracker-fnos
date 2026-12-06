@@ -23,11 +23,12 @@ func newTestApp(t *testing.T) *App {
 	}
 	ctx := context.Background()
 	application, err := New(ctx, Config{
-		DataDir:            t.TempDir(),
-		WebDir:             webDir,
-		GatewayPrefix:      defaultGatewayPrefix,
-		SessionSecret:      "test-secret",
-		CreateDefaultAdmin: true,
+		DataDir:              t.TempDir(),
+		WebDir:               webDir,
+		GatewayPrefix:        defaultGatewayPrefix,
+		SessionSecret:        "test-secret",
+		CreateDefaultAdmin:   true,
+		InitialAdminPassword: "admin123",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -63,6 +64,9 @@ func loginAsAdmin(t *testing.T, application *App) *http.Cookie {
 }
 
 func performRequest(application *App, request *http.Request, cookie *http.Cookie) *httptest.ResponseRecorder {
+	if request.Body != nil && request.ContentLength != 0 && request.Header.Get("Content-Type") == "" {
+		request.Header.Set("Content-Type", "application/json")
+	}
 	if cookie != nil {
 		request.AddCookie(cookie)
 	}
@@ -121,6 +125,19 @@ func TestExportAndBackupWorkDirectlyAndThroughGateway(t *testing.T) {
 	if backup.Tables == nil || len(backup.Tables) != len(backupColumns) {
 		t.Fatalf("backup tables = %d, want %d", len(backup.Tables), len(backupColumns))
 	}
+	if version := intValue(backup.Version); version != currentBackupVersion {
+		t.Fatalf("backup version = %d, want %d", version, currentBackupVersion)
+	}
+	var hasSessionVersion bool
+	for _, column := range backup.Tables["users"].Columns {
+		if column == "session_version" {
+			hasSessionVersion = true
+			break
+		}
+	}
+	if !hasSessionVersion {
+		t.Fatal("backup users table is missing session_version")
+	}
 
 	gatewayRequest := httptest.NewRequest(http.MethodGet, defaultGatewayPrefix+"/api/backup/export", nil)
 	gatewayRequest.RemoteAddr = "unix"
@@ -157,14 +174,96 @@ func TestAdminPageRendersAllCollapsibleSectionsWithSinglePrefix(t *testing.T) {
 	if !strings.Contains(body, `data-app-base="`+defaultGatewayPrefix+`"`) {
 		t.Fatal("rendered admin page is missing the gateway base path")
 	}
+	if !strings.Contains(body, `data-baby-color="`+defaultBabyColor+`"`) {
+		t.Fatal("rendered admin page is missing the active baby color")
+	}
 	for _, asset := range []string{
 		"/baby-tracker/static/css/style.css?v=" + assetVersion,
 		"/baby-tracker/static/js/admin.js?v=" + assetVersion,
+		"/baby-tracker/static/js/baby-theme.js?v=" + assetVersion,
 	} {
 		if !strings.Contains(body, asset) {
 			t.Fatalf("rendered admin page is missing versioned asset %q", asset)
 		}
 	}
+}
+
+func TestBabySwitcherVisibilityFollowsBabyCountAcrossPages(t *testing.T) {
+	application := newTestApp(t)
+	cookie := loginAsAdmin(t, application)
+	pages := []struct {
+		name string
+		path string
+	}{
+		{name: "dashboard", path: "/"},
+		{name: "trends", path: "/trends"},
+		{name: "growth", path: "/vaccine"},
+		{name: "admin", path: "/admin"},
+	}
+
+	assertHidden := func(wantHidden bool) {
+		t.Helper()
+		for _, page := range pages {
+			t.Run(page.name, func(t *testing.T) {
+				response := performRequest(application,
+					httptest.NewRequest(http.MethodGet, page.path, nil), cookie)
+				if response.Code != http.StatusOK {
+					t.Fatalf("%s status = %d, body = %s", page.path, response.Code, response.Body.String())
+				}
+				if got := renderedBabySwitcherHidden(t, response.Body.String()); got != wantHidden {
+					t.Fatalf("%s baby switcher hidden = %t, want %t", page.path, got, wantHidden)
+				}
+			})
+		}
+	}
+
+	assertHidden(true)
+
+	created := performJSONRequest(t, application, cookie, http.MethodPost, "/api/babies",
+		`{"name":"二宝","weight":3.2}`)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create second baby status = %d, body = %s", created.Code, created.Body.String())
+	}
+	assertHidden(false)
+}
+
+func TestUserFacingBabyCopyAvoidsLegacyTerms(t *testing.T) {
+	application := newTestApp(t)
+	tests := []struct {
+		name string
+		path string
+	}{
+		{name: "login page", path: "/login"},
+		{name: "manifest", path: "/static/manifest.json"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			response := performRequest(application, httptest.NewRequest(http.MethodGet, test.path, nil), nil)
+			if response.Code != http.StatusOK {
+				t.Fatalf("%s status = %d, body = %s", test.path, response.Code, response.Body.String())
+			}
+			body := response.Body.String()
+			if !strings.Contains(body, "宝宝") {
+				t.Fatalf("%s does not contain baby terminology", test.path)
+			}
+			if strings.Contains(body, "\u65b0\u751f\u513f") || strings.Contains(body, "\u5a74\u513f") {
+				t.Fatalf("%s still contains legacy baby terminology", test.path)
+			}
+		})
+	}
+}
+
+func renderedBabySwitcherHidden(t *testing.T, body string) bool {
+	t.Helper()
+	marker := strings.Index(body, "data-baby-switcher")
+	if marker < 0 {
+		t.Fatal("rendered page is missing the baby switcher")
+	}
+	tagStart := strings.LastIndex(body[:marker], "<div")
+	if tagStart < 0 {
+		t.Fatal("rendered baby switcher is missing its opening element")
+	}
+	return strings.Contains(body[tagStart:marker], "is-hidden")
 }
 
 func TestStaticAssetsRequireRevalidation(t *testing.T) {
@@ -176,6 +275,16 @@ func TestStaticAssetsRequireRevalidation(t *testing.T) {
 	}
 	if got := response.Header().Get("Cache-Control"); got != "no-cache" {
 		t.Fatalf("stylesheet Cache-Control = %q, want no-cache", got)
+	}
+}
+
+func TestStaticHandlerRejectsTraversal(t *testing.T) {
+	application := newTestApp(t)
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/static/%2e%2e/README.md", nil)
+	application.staticHandler().ServeHTTP(response, request)
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("traversal status = %d, want %d", response.Code, http.StatusNotFound)
 	}
 }
 
@@ -216,8 +325,11 @@ func TestLatestFeedUsesCrossDayAndIDTieBreak(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := intValue(latest["amount"]); got != 80 {
-		t.Fatalf("latest feed amount = %d, want 80", got)
+	if latest == nil || latest.Amount == nil {
+		t.Fatal("latest feed was not returned")
+	}
+	if got := *latest.Amount; got != 80 {
+		t.Fatalf("latest feed amount = %v, want 80", got)
 	}
 }
 
@@ -280,6 +392,7 @@ func TestAPIReadEndpointsRequireAuthentication(t *testing.T) {
 		"/api/quick-buttons",
 		"/api/records/dates",
 		"/api/records/today",
+		"/api/records/recent",
 		"/api/records/1",
 		"/api/records",
 		"/api/baby",
@@ -555,6 +668,56 @@ func TestBackupRestoreReplacesEmptyTablesAndRejectsInvalidColumns(t *testing.T) 
 	}
 	if count := tableCount(t, application, "records"); count != 0 {
 		t.Fatalf("records after empty restore = %d, want 0", count)
+	}
+}
+
+func TestLegacyBackupRestoreRotatesSessionVersionAndRefreshesCookie(t *testing.T) {
+	application := newTestApp(t)
+	oldCookie := loginAsAdmin(t, application)
+	admin, err := application.queryOne(t.Context(), `
+		SELECT id, username, password_hash, nickname, role, status, created_at
+		FROM users WHERE username = 'admin'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	legacy := mustBackupJSON(t, backupPayload{
+		Version: 3,
+		Tables: map[string]backupTable{
+			"users": {
+				Columns: []string{
+					"id", "username", "password_hash", "nickname", "role", "status", "created_at",
+				},
+				Rows: []map[string]any{admin},
+			},
+		},
+	})
+	response := performRestore(application, oldCookie, legacy)
+	if response.Code != http.StatusOK {
+		t.Fatalf("legacy restore status = %d, body = %s", response.Code, response.Body.String())
+	}
+	newCookie := sessionCookieFromResponse(t, response, nil)
+	if newCookie.Value == oldCookie.Value {
+		t.Fatal("legacy restore did not rotate the current session cookie")
+	}
+
+	oldSession := performRequest(application,
+		httptest.NewRequest(http.MethodGet, "/api/records/today", nil), oldCookie)
+	assertAPIError(t, oldSession, http.StatusUnauthorized, "UNAUTHORIZED")
+
+	newSession := performRequest(application,
+		httptest.NewRequest(http.MethodGet, "/api/records/today", nil), newCookie)
+	if newSession.Code != http.StatusOK {
+		t.Fatalf("refreshed session status = %d, body = %s", newSession.Code, newSession.Body.String())
+	}
+
+	var sessionVersion int64
+	if err := application.db.QueryRowContext(t.Context(),
+		"SELECT session_version FROM users WHERE username = 'admin'").Scan(&sessionVersion); err != nil {
+		t.Fatal(err)
+	}
+	if sessionVersion <= 1 {
+		t.Fatalf("restored legacy session_version = %d, want a rotated value", sessionVersion)
 	}
 }
 

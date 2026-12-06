@@ -14,7 +14,7 @@ import (
 )
 
 // Bump when browser-loaded styles or scripts change so open clients fetch matching assets.
-const assetVersion = "2026-11-26.3"
+const assetVersion = "2026-12-06.8"
 
 type gatewayConnKey struct{}
 
@@ -82,6 +82,27 @@ func (a *App) renderPage(w http.ResponseWriter, r *http.Request, page string, va
 	values["initial"] = userInitial(state.User)
 	values["gateway_login_available"] = state.GatewayIdentity != nil
 	values["asset_version"] = assetVersion
+	values["active_baby_id"] = state.ActiveBabyID
+	activeBabyColor := defaultBabyColor
+	if state.ActiveBabyID > 0 {
+		var storedColor string
+		if err := a.db.QueryRowContext(r.Context(), "SELECT color FROM babies WHERE id = ?", state.ActiveBabyID).Scan(&storedColor); err == nil {
+			if color, colorErr := normalizeBabyColor(storedColor); colorErr == nil {
+				activeBabyColor = color
+			}
+		}
+	}
+	values["active_baby_color"] = activeBabyColor
+	babyCount, countErr := a.countRows(r.Context(), "SELECT COUNT(*) FROM babies")
+	if countErr != nil {
+		a.logger.Error("count babies for page", "page", page, "error", countErr)
+	}
+	values["has_multiple_babies"] = babyCount > 1
+	showLunar := false
+	if settings, settingsErr := a.settingsMap(r.Context()); settingsErr == nil {
+		showLunar = settings["show_lunar"] == "1"
+	}
+	values["show_lunar"] = showLunar
 	if _, ok := values["active_page"]; !ok {
 		values["active_page"] = ""
 	}
@@ -158,9 +179,11 @@ func (w *htmlRewriteWriter) Flush() {
 
 func (a *App) staticHandler() http.Handler {
 	staticDir := filepath.Join(a.cfg.WebDir, "static")
+	fileServer := http.StripPrefix("/static/", http.FileServer(http.Dir(staticDir)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cleanPath := strings.TrimPrefix(path.Clean(r.URL.Path), "/static/")
-		if cleanPath == "." || strings.HasPrefix(cleanPath, "../") {
+		localPath := filepath.FromSlash(cleanPath)
+		if cleanPath == "." || cleanPath == "" || !filepath.IsLocal(localPath) {
 			http.NotFound(w, r)
 			return
 		}
@@ -179,7 +202,7 @@ func (a *App) staticHandler() http.Handler {
 		} else if strings.HasSuffix(cleanPath, ".css") || strings.HasSuffix(cleanPath, ".js") {
 			w.Header().Set("Cache-Control", "no-cache")
 		}
-		http.ServeFile(w, r, filepath.Join(staticDir, filepath.FromSlash(cleanPath)))
+		fileServer.ServeHTTP(w, r)
 	})
 }
 
@@ -190,9 +213,9 @@ func (a *App) serveManifest(w http.ResponseWriter, r *http.Request) {
 		base = state.BasePath
 	}
 	manifest := map[string]any{
-		"name":             "Baby Tracker - 新生儿出入量记录",
+		"name":             "Baby Tracker - 宝宝出入量记录",
 		"short_name":       "Baby Tracker",
-		"description":      "记录新生儿喂养、排泄、症状，支持奶量估算与统计趋势",
+		"description":      "记录宝宝喂养、排泄、症状，支持奶量估算与统计趋势",
 		"start_url":        base + "/",
 		"display":          "standalone",
 		"background_color": "#00e5a0",

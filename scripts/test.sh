@@ -14,6 +14,7 @@ SMOKE_COOKIE="${SMOKE_DIR}/cookies.txt"
 SMOKE_LOG="${SMOKE_DIR}/var/app.log"
 SMOKE_PORT="${SMOKE_PORT:-18964}"
 SERVER_PID=""
+STANDALONE_SMOKE_DIR=""
 
 log() {
     printf '[test] %s\n' "$1"
@@ -23,6 +24,9 @@ cleanup() {
     if [ -n "${SERVER_PID}" ] && kill -0 "${SERVER_PID}" 2>/dev/null; then
         kill "${SERVER_PID}" 2>/dev/null || true
         wait "${SERVER_PID}" 2>/dev/null || true
+    fi
+    if [ -n "${STANDALONE_SMOKE_DIR}" ]; then
+        rm -rf "${STANDALONE_SMOKE_DIR}"
     fi
 }
 trap cleanup EXIT
@@ -65,6 +69,7 @@ if command -v node >/dev/null 2>&1; then
     node - "${SOURCE_DIR}/static/js/app.js" <<'JS'
 const assert = require('assert');
 const fs = require('fs');
+global.window = global;
 global.document = {
     documentElement: { dataset: { appBase: '/app/baby-tracker' } },
     addEventListener() {},
@@ -74,6 +79,92 @@ assert.equal(appUrl('/api/export/csv'), '/app/baby-tracker/api/export/csv');
 assert.equal(appUrl('/app/baby-tracker/trends'), '/app/baby-tracker/trends');
 assert.equal(appUrl('https://example.com/test'), 'https://example.com/test');
 JS
+fi
+
+if [[ "${SMOKE_TEST:-0}" == "1" ]]; then
+    STANDALONE_SMOKE_DIR="$(mktemp -d)"
+    mkdir -p "${STANDALONE_SMOKE_DIR}/web/static/vendor"
+    cp -R "${SOURCE_DIR}/templates" "${STANDALONE_SMOKE_DIR}/web/"
+    cp -R "${SOURCE_DIR}/static/." "${STANDALONE_SMOKE_DIR}/web/static/"
+    cp "${ROOT_DIR}/packaging/build-assets/vendor-tailwindcss.min.js" \
+        "${STANDALONE_SMOKE_DIR}/web/static/vendor/tailwindcss.min.js"
+    cp "${ROOT_DIR}/packaging/build-assets/vendor-lucide.min.js" \
+        "${STANDALONE_SMOKE_DIR}/web/static/vendor/lucide.min.js"
+    cp "${ROOT_DIR}/packaging/build-assets/vendor-chart.js-4.4.7.min.js" \
+        "${STANDALONE_SMOKE_DIR}/web/static/vendor/chart.js-4.4.7.min.js"
+    (
+        cd "${ROOT_DIR}"
+        go build -trimpath -o "${STANDALONE_SMOKE_DIR}/baby-tracker" ./cmd/baby-tracker
+    )
+    port=$((18000 + ($$ % 10000)))
+    BABY_TRACKER_WEB_DIR="${STANDALONE_SMOKE_DIR}/web" \
+    BABY_TRACKER_DATA_DIR="${STANDALONE_SMOKE_DIR}/data" \
+    BABY_TRACKER_LISTEN_ADDRESS="127.0.0.1:${port}" \
+    BABY_TRACKER_CREATE_DEFAULT_ADMIN=1 \
+    BABY_TRACKER_ADMIN_PASSWORD="smoke-initial-password" \
+        "${STANDALONE_SMOKE_DIR}/baby-tracker" serve >"${STANDALONE_SMOKE_DIR}/server.log" 2>&1 &
+    SERVER_PID=$!
+
+    ready=0
+    for _ in {1..50}; do
+        if curl --fail --silent \
+            "http://127.0.0.1:${port}/login" >"${STANDALONE_SMOKE_DIR}/login.html"; then
+            ready=1
+            break
+        fi
+        if ! kill -0 "${SERVER_PID}" 2>/dev/null; then
+            cat "${STANDALONE_SMOKE_DIR}/server.log" >&2
+            exit 1
+        fi
+        sleep 0.1
+    done
+
+    if [[ "${ready}" != "1" ]]; then
+        cat "${STANDALONE_SMOKE_DIR}/server.log" >&2
+        echo "error: server did not become ready" >&2
+        exit 1
+    fi
+    grep -q "Baby Tracker" "${STANDALONE_SMOKE_DIR}/login.html"
+
+    for asset in \
+        tailwindcss.min.js \
+        lucide.min.js \
+        chart.js-4.4.7.min.js; do
+        curl --fail --silent --show-error \
+            "http://127.0.0.1:${port}/static/vendor/${asset}" \
+            >/dev/null
+    done
+
+    curl --fail --silent --show-error \
+        --cookie-jar "${STANDALONE_SMOKE_DIR}/cookies.txt" \
+        --header "Content-Type: application/json" \
+        --data '{"username":"admin","password":"smoke-initial-password"}' \
+        "http://127.0.0.1:${port}/api/auth/login" \
+        >"${STANDALONE_SMOKE_DIR}/login.json"
+
+    curl --fail --silent --show-error \
+        --cookie "${STANDALONE_SMOKE_DIR}/cookies.txt" \
+        --cookie-jar "${STANDALONE_SMOKE_DIR}/cookies.txt" \
+        --header "Content-Type: application/json" \
+        --data '{"password":"smoke-test-password","confirm_password":"smoke-test-password"}' \
+        "http://127.0.0.1:${port}/api/auth/setup-password" \
+        >/dev/null
+
+    curl --fail --silent --show-error \
+        --cookie "${STANDALONE_SMOKE_DIR}/cookies.txt" \
+        "http://127.0.0.1:${port}/admin" \
+        >"${STANDALONE_SMOKE_DIR}/admin.html"
+    section_count="$(grep -c '<details class="admin-details">' "${STANDALONE_SMOKE_DIR}/admin.html")"
+    if [[ "${section_count}" != "8" ]]; then
+        echo "error: admin page has ${section_count} collapsible sections, want 8" >&2
+        exit 1
+    fi
+
+    kill "${SERVER_PID}" 2>/dev/null || true
+    wait "${SERVER_PID}" 2>/dev/null || true
+    SERVER_PID=""
+    rm -rf "${STANDALONE_SMOKE_DIR}"
+    STANDALONE_SMOKE_DIR=""
 fi
 
 log "Validating frontend download and navigation URLs"
@@ -187,6 +278,7 @@ export TRIM_PKGTMP="${SMOKE_DIR}/tmp"
 export TRIM_DATA_SHARE_PATHS="${SMOKE_DATA_DIR}"
 export BABY_TRACKER_BINARY="${TEST_BINARY}"
 export BABY_TRACKER_CREATE_DEFAULT_ADMIN=1
+export BABY_TRACKER_ADMIN_PASSWORD="admin123"
 export wizard_bind_address="127.0.0.1"
 export wizard_port="${SMOKE_PORT}"
 source "${PACK_DIR}/cmd/main"
@@ -234,7 +326,7 @@ grep -qi '^content-disposition: attachment;' "${SMOKE_DIR}/csv.headers"
 curl -fsS -b "${SMOKE_COOKIE}" -D "${SMOKE_DIR}/backup.headers" \
     "http://127.0.0.1:${SMOKE_PORT}/api/backup/export" -o "${SMOKE_DIR}/direct-backup.json"
 grep -qi '^content-disposition: attachment;' "${SMOKE_DIR}/backup.headers"
-[ "$(jq -r '.version' "${SMOKE_DIR}/direct-backup.json")" = "1" ]
+[ "$(jq -r '.version' "${SMOKE_DIR}/direct-backup.json")" = "5" ]
 
 log "Testing gateway-prefixed downloads and HTML rewriting"
 curl -fsS --unix-socket "${SMOKE_SOCKET}" -c "${SMOKE_DIR}/gateway.cookies" \
@@ -252,7 +344,7 @@ curl -fsS --unix-socket "${SMOKE_SOCKET}" -b "${SMOKE_DIR}/gateway.cookies" \
 [ "$(od -An -tx1 -N3 "${SMOKE_DIR}/gateway.csv" | tr -d '[:space:]')" = "efbbbf" ]
 curl -fsS --unix-socket "${SMOKE_SOCKET}" -b "${SMOKE_DIR}/gateway.cookies" \
     "http://localhost/app/baby-tracker/api/backup/export" -o "${SMOKE_DIR}/gateway-backup.json"
-[ "$(jq -r '.version' "${SMOKE_DIR}/gateway-backup.json")" = "1" ]
+[ "$(jq -r '.version' "${SMOKE_DIR}/gateway-backup.json")" = "5" ]
 
 spoof_status="$(curl -sS -o /dev/null -w '%{http_code}' \
     -H 'X-Trim-Userid: 1000' \

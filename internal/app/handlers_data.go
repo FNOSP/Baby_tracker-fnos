@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -29,20 +30,22 @@ type backupPayload struct {
 	Tables     map[string]backupTable `json:"tables"`
 }
 
+const currentBackupVersion = 5
+
 var backupColumns = map[string][]string{
-	"babies":                    {"id", "name", "gender", "birth_date", "weight", "is_premature", "created_at"},
-	"records":                   {"id", "baby_id", "user_id", "type", "sub_type", "amount", "duration", "color", "consistency", "temperature", "note", "timestamp", "food_unit", "created_at"},
+	"babies":                    {"id", "name", "gender", "birth_date", "weight", "is_premature", "color", "created_at"},
+	"records":                   {"id", "baby_id", "sync_group_id", "user_id", "type", "sub_type", "amount", "duration", "color", "consistency", "temperature", "note", "timestamp", "food_unit", "created_at"},
 	"settings":                  {"id", "key", "value", "updated_at"},
-	"users":                     {"id", "username", "password_hash", "nickname", "role", "status", "created_at"},
+	"users":                     {"id", "username", "password_hash", "nickname", "role", "status", "session_version", "created_at"},
 	"quick_buttons":             {"id", "type", "sub_type", "label", "amount", "sort_order", "is_active", "food_unit", "created_at"},
 	"weight_logs":               {"id", "baby_id", "weight", "height", "recorded_date", "note", "created_at"},
-	"vaccine_records":           {"id", "vaccine_name", "dose_index", "vaccinated_date", "note", "created_at"},
-	"vaccine_plan_overrides":    {"vaccine_name", "dose_index", "custom_due_date"},
-	"vaccine_plan_deleted":      {"vaccine_name", "dose_index"},
-	"vaccine_custom_plans":      {"vaccine_name", "dose_index", "due_date", "note"},
-	"health_followup_records":   {"id", "label", "completed_date", "note", "created_at"},
-	"health_followup_overrides": {"label", "custom_due_date"},
-	"countdown_events":          {"id", "title", "target_date", "note", "created_at"},
+	"vaccine_records":           {"id", "baby_id", "sync_group_id", "vaccine_name", "dose_index", "vaccinated_date", "note", "created_at"},
+	"vaccine_plan_overrides":    {"baby_id", "vaccine_name", "dose_index", "custom_due_date"},
+	"vaccine_plan_deleted":      {"baby_id", "vaccine_name", "dose_index"},
+	"vaccine_custom_plans":      {"id", "baby_id", "vaccine_name", "dose_index", "due_date", "note", "created_at"},
+	"health_followup_records":   {"id", "baby_id", "label", "completed_date", "note", "created_at"},
+	"health_followup_overrides": {"baby_id", "label", "custom_due_date"},
+	"countdown_events":          {"id", "baby_id", "title", "target_date", "note", "created_at"},
 }
 
 var restoreOrder = []string{
@@ -57,7 +60,11 @@ func (a *App) exportCSV(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "无权限")
 		return
 	}
-	rows, err := a.queryMaps(r.Context(), "SELECT * FROM records ORDER BY timestamp DESC, id DESC")
+	rows, err := a.queryMaps(r.Context(), `
+		SELECT records.*, babies.name AS baby_name
+		FROM records
+		LEFT JOIN babies ON babies.id = records.baby_id
+		ORDER BY records.timestamp DESC, records.id DESC`)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "导出失败")
 		return
@@ -74,7 +81,7 @@ func (a *App) exportCSV(w http.ResponseWriter, r *http.Request) {
 	var output bytes.Buffer
 	output.Write([]byte{0xEF, 0xBB, 0xBF})
 	writer := csv.NewWriter(&output)
-	_ = writer.Write([]string{"ID", "类型", "子类型", "量(ml)", "时长(分)", "颜色", "性状", "体温", "备注", "时间"})
+	_ = writer.Write([]string{"ID", "宝宝", "类型", "子类型", "量(ml)", "时长(分)", "颜色", "性状", "体温", "备注", "时间"})
 	for _, row := range rows {
 		typ := stringValue(row["type"])
 		subType := stringValue(row["sub_type"])
@@ -86,6 +93,7 @@ func (a *App) exportCSV(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = writer.Write([]string{
 			cellString(row["id"]),
+			stringValue(row["baby_name"]),
 			typ,
 			subType,
 			cellString(row["amount"]),
@@ -119,7 +127,7 @@ func (a *App) backupExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	payload := backupPayload{
-		Version:    1,
+		Version:    currentBackupVersion,
 		ExportedAt: time.Now().Format(time.RFC3339Nano),
 		Tables:     make(map[string]backupTable, len(backupColumns)),
 	}
@@ -159,8 +167,14 @@ func (a *App) backupRestore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<20)
+	// #nosec G120 -- the request body is capped to 64 MiB before parsing.
 	if err := r.ParseMultipartForm(64 << 20); err != nil {
-		writeError(w, http.StatusBadRequest, "文件解析失败")
+		var maxBytesError *http.MaxBytesError
+		if errors.As(err, &maxBytesError) {
+			writeError(w, http.StatusRequestEntityTooLarge, "备份文件超过大小限制")
+		} else {
+			writeError(w, http.StatusBadRequest, "文件解析失败")
+		}
 		return
 	}
 	file, _, err := r.FormFile("file")
@@ -184,6 +198,81 @@ func (a *App) backupRestore(w http.ResponseWriter, r *http.Request) {
 	if payload.Version == nil || payload.Tables == nil {
 		writeError(w, http.StatusBadRequest, "无效的备份文件格式")
 		return
+	}
+	version, err := backupVersionNumber(payload.Version)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "备份版本无效")
+		return
+	}
+	if version > currentBackupVersion {
+		writeError(w, http.StatusBadRequest, "备份版本高于当前支持版本")
+		return
+	}
+	if version < 2 {
+		legacyBabyID := int64(0)
+		if babies, ok := payload.Tables["babies"]; ok {
+			for _, row := range babies.Rows {
+				id := intValue(row["id"])
+				if id > 0 && (legacyBabyID == 0 || id < legacyBabyID) {
+					legacyBabyID = id
+				}
+			}
+		}
+		if legacyBabyID == 0 {
+			legacyBabyID, err = a.firstBabyID(r.Context())
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "备份缺少可用的宝宝归属")
+				return
+			}
+		}
+		for _, table := range babyScopedBackupTables {
+			data, ok := payload.Tables[table]
+			if !ok {
+				continue
+			}
+			hasBabyID := false
+			for _, column := range data.Columns {
+				if column == "baby_id" {
+					hasBabyID = true
+					break
+				}
+			}
+			if !hasBabyID {
+				data.Columns = append(data.Columns, "baby_id")
+			}
+			for index := range data.Rows {
+				if data.Rows[index] == nil {
+					data.Rows[index] = map[string]any{}
+				}
+				if data.Rows[index]["baby_id"] == nil {
+					data.Rows[index]["baby_id"] = legacyBabyID
+				}
+			}
+			payload.Tables[table] = data
+		}
+	}
+	if users, ok := payload.Tables["users"]; ok {
+		hasSessionVersion := false
+		for _, column := range users.Columns {
+			if column == "session_version" {
+				hasSessionVersion = true
+				break
+			}
+		}
+		if !hasSessionVersion {
+			users.Columns = append(users.Columns, "session_version")
+			legacySessionVersion := time.Now().UnixNano()
+			if legacySessionVersion <= 1 {
+				legacySessionVersion = 2
+			}
+			for index := range users.Rows {
+				if users.Rows[index] == nil {
+					users.Rows[index] = map[string]any{}
+				}
+				users.Rows[index]["session_version"] = legacySessionVersion
+			}
+			payload.Tables["users"] = users
+		}
 	}
 
 	// Validate every supplied table before changing the database so malformed
@@ -209,6 +298,16 @@ func (a *App) backupRestore(w http.ResponseWriter, r *http.Request) {
 		if len(data.Rows) > 0 && len(data.Columns) == 0 {
 			writeError(w, http.StatusBadRequest, "备份文件缺少数据列")
 			return
+		}
+		if table == "babies" && seenColumns["color"] {
+			for _, row := range data.Rows {
+				color, colorErr := normalizeBabyColor(stringValue(row["color"]))
+				if colorErr != nil {
+					writeError(w, http.StatusBadRequest, "备份中的宝宝主题色格式无效")
+					return
+				}
+				row["color"] = color
+			}
 		}
 	}
 
@@ -255,6 +354,7 @@ func (a *App) backupRestore(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "恢复备份失败")
 		return
 	}
+	a.refreshSessionAfterRestore(w, r)
 	detail, _ := json.Marshal(counts)
 	a.addLog(r.Context(), apiUser(r), "恢复备份", "data", 0, "恢复: "+string(detail))
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -263,24 +363,67 @@ func (a *App) backupRestore(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+var babyScopedBackupTables = []string{
+	"records",
+	"weight_logs",
+	"vaccine_records",
+	"vaccine_plan_overrides",
+	"vaccine_plan_deleted",
+	"vaccine_custom_plans",
+	"health_followup_records",
+	"health_followup_overrides",
+	"countdown_events",
+}
+
+func backupVersionNumber(value any) (int, error) {
+	switch version := value.(type) {
+	case json.Number:
+		parsed, err := version.Int64()
+		return int(parsed), err
+	case float64:
+		return int(version), nil
+	case int:
+		return version, nil
+	case string:
+		parsed, err := strconv.Atoi(strings.TrimSpace(version))
+		return parsed, err
+	default:
+		return 0, fmt.Errorf("unsupported backup version type %T", value)
+	}
+}
+
 func (a *App) clearData(w http.ResponseWriter, r *http.Request) {
 	user := apiUser(r)
 	if !isAdmin(user) {
 		writeError(w, http.StatusForbidden, "无权限")
 		return
 	}
+	var input struct {
+		Date        string `json:"date"`
+		ResponseDay string `json:"_date"`
+	}
+	if err := decodeOptionalJSON(w, r, &input); err != nil {
+		writeRequestDecodeError(w, err)
+		return
+	}
+	targetDate := strings.TrimSpace(r.URL.Query().Get("date"))
+	if targetDate == "" {
+		targetDate = strings.TrimSpace(input.Date)
+	}
+	if targetDate == "" {
+		targetDate = strings.TrimSpace(input.ResponseDay)
+	}
+	if targetDate != "" {
+		if _, err := parseDate(targetDate); err != nil {
+			writeValidationError(w, "日期格式无效，需 YYYY-MM-DD", nil)
+			return
+		}
+	}
 	if _, err := a.db.ExecContext(r.Context(), "DELETE FROM records"); err != nil {
 		writeError(w, http.StatusInternalServerError, "清除数据失败")
 		return
 	}
 	a.addLog(r.Context(), user, "清除数据", "data", 0, "清除所有记录")
-	targetDate := strings.TrimSpace(r.URL.Query().Get("date"))
-	if targetDate == "" && r.Body != nil {
-		var input map[string]any
-		if decodeJSON(w, r, &input) == nil {
-			targetDate = strings.TrimSpace(stringValue(input["_date"]))
-		}
-	}
 	summary, err := a.todaySummaryData(r.Context(), targetDate, user)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "加载今日概览失败")

@@ -87,9 +87,14 @@ func listMCPToolsForPermission(t *testing.T, application *App, permission mcpPer
 
 func sessionCookieForUser(t *testing.T, application *App, userID int64) *http.Cookie {
 	t.Helper()
+	user, err := application.loadUser(t.Context(), userID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	payload, err := json.Marshal(sessionState{
-		UserID:    userID,
-		ExpiresAt: time.Now().Add(time.Hour).Unix(),
+		UserID:         userID,
+		SessionVersion: intValue(user["session_version"]),
+		ExpiresAt:      time.Now().Add(time.Hour).Unix(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -335,6 +340,32 @@ func TestMCPSDKInitializesListsToolsAndCreatesRecords(t *testing.T) {
 	}
 }
 
+func TestMCPListBabiesReturnsAllBabiesAndDefault(t *testing.T) {
+	application := newTestApp(t)
+	secondBabyID := insertTestBaby(t, application, "二宝")
+
+	_, output, err := application.mcpListBabies(context.Background(), nil, mcpEmptyInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(output.Babies) != 2 {
+		t.Fatalf("MCP babies = %d, want 2", len(output.Babies))
+	}
+	if output.DefaultBabyID != 1 {
+		t.Fatalf("MCP default baby = %d, want 1", output.DefaultBabyID)
+	}
+	foundSecond := false
+	for _, baby := range output.Babies {
+		if intValue(baby["id"]) == secondBabyID {
+			foundSecond = true
+			break
+		}
+	}
+	if !foundSecond {
+		t.Fatalf("MCP babies missing second baby %d: %+v", secondBabyID, output.Babies)
+	}
+}
+
 func TestMCPPermissionToolExposure(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -521,15 +552,22 @@ func TestMCPConfigSwitchRequiresListenerAndControlsAvailability(t *testing.T) {
 		strings.NewReader(`{"mcp_enabled":"1"}`))
 	bypassSettings.Header.Set("Content-Type", "application/json")
 	bypassResponse := performRequest(application, bypassSettings, cookie)
-	if bypassResponse.Code != http.StatusBadRequest {
+	if bypassResponse.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("generic settings MCP bypass status = %d, body = %s",
 			bypassResponse.Code, bypassResponse.Body.String())
+	}
+	var bypassPayload apiErrorEnvelope
+	if err := json.Unmarshal(bypassResponse.Body.Bytes(), &bypassPayload); err != nil {
+		t.Fatal(err)
+	}
+	if bypassPayload.Error.Code != "VALIDATION_ERROR" {
+		t.Fatalf("generic settings MCP bypass code = %q, want VALIDATION_ERROR", bypassPayload.Error.Code)
 	}
 	permissionBypass := httptest.NewRequest(http.MethodPut, "/api/settings",
 		strings.NewReader(`{"mcp_permission_level":"full"}`))
 	permissionBypass.Header.Set("Content-Type", "application/json")
 	permissionBypassResponse := performRequest(application, permissionBypass, cookie)
-	if permissionBypassResponse.Code != http.StatusBadRequest {
+	if permissionBypassResponse.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("generic settings MCP permission bypass status = %d, body = %s",
 			permissionBypassResponse.Code, permissionBypassResponse.Body.String())
 	}
@@ -604,7 +642,7 @@ func TestMCPPermissionConfigRequiresFullAccessAcknowledgement(t *testing.T) {
 	}
 
 	rejected := request(`{"permission_level":"full"}`)
-	if rejected.Code != http.StatusBadRequest {
+	if rejected.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("full permission without acknowledgement status = %d, body = %s",
 			rejected.Code, rejected.Body.String())
 	}

@@ -22,6 +22,249 @@ function appUrl(path) {
     return `${base}${normalized}`;
 }
 
+// ── Global Preferences ──────────────────────────────────
+const AppPreferences = {
+    _showLunar: document.documentElement.dataset.showLunar === '1',
+    get showLunar() {
+        return this._showLunar;
+    },
+    setLunar(enabled) {
+        const next = Boolean(enabled);
+        if (this._showLunar === next) return;
+        this._showLunar = next;
+        document.documentElement.dataset.showLunar = next ? '1' : '0';
+        document.dispatchEvent(new CustomEvent('baby-tracker:preferences-changed', {
+            detail: { show_lunar: next },
+        }));
+    },
+    async setLunarPersisted(enabled) {
+        const previous = this.showLunar;
+        const next = Boolean(enabled);
+        this.setLunar(next);
+        try {
+            await api('/api/settings', {
+                method: 'PATCH',
+                body: JSON.stringify({ show_lunar: next ? '1' : '0' }),
+            });
+        } catch (error) {
+            this.setLunar(previous);
+            throw error;
+        }
+    },
+};
+window.AppPreferences = AppPreferences;
+
+// ── Baby Switcher ─────────────────────────────────────────
+const BabySwitcher = {
+    babies: [],
+    activeBabyId: Number(document.documentElement.dataset.activeBabyId) || 0,
+    _loadPromise: null,
+    _bound: false,
+
+    activeBaby() {
+        return this.babies.find(baby => Number(baby.id) === this.activeBabyId) || this.babies[0] || null;
+    },
+
+    babyName(babyId) {
+        const baby = this.babies.find(item => Number(item.id) === Number(babyId));
+        return baby ? String(baby.name || '宝宝') : `宝宝 #${babyId}`;
+    },
+
+    async load(force = false) {
+        if (!force && this.babies.length > 0) return this.babies;
+        if (this._loadPromise) return this._loadPromise;
+        this._loadPromise = api('/api/babies')
+            .then(data => {
+                this.babies = Array.isArray(data.babies) ? data.babies : [];
+                this.activeBabyId = Number(data.active_baby_id) || Number(this.babies[0]?.id) || 0;
+                document.documentElement.dataset.activeBabyId = String(this.activeBabyId);
+                window.BabyTheme?.apply(this.activeBaby()?.color);
+                this.renderAll();
+                return this.babies;
+            })
+            .finally(() => {
+                this._loadPromise = null;
+            });
+        return this._loadPromise;
+    },
+
+    renderAll() {
+        document.querySelectorAll('[data-baby-switcher]').forEach(root => this.renderControl(root));
+    },
+
+    renderControl(root) {
+        if (!(root instanceof HTMLElement)) return;
+        const loadingElement = root.querySelector('[data-baby-loading]');
+        const current = this.activeBaby();
+        const total = this.babies.length;
+        const loading = total === 0;
+        const animate = root.dataset.babySwitcherReady === 'true';
+
+        root.querySelectorAll('[data-baby-option]').forEach(option => option.remove());
+        root.style.setProperty('--baby-count', String(Math.max(1, total)));
+        root.classList.toggle('is-loading', loading);
+        root.classList.toggle('is-single', !loading && total <= 1);
+        root.classList.toggle('is-dense', !loading && total >= 4);
+        if (!loading) {
+            const hidden = total <= 1;
+            root.classList.toggle('is-hidden', hidden);
+            root.hidden = hidden;
+        }
+        root.dataset.activeBabyId = String(current?.id || '');
+        root.setAttribute('aria-busy', loading ? 'true' : 'false');
+
+        if (loading) {
+            if (loadingElement) loadingElement.hidden = false;
+            const indicator = root.querySelector('.baby-switcher-indicator');
+            if (indicator) {
+                indicator.style.opacity = '0';
+                indicator.style.width = '0';
+            }
+            return;
+        }
+
+        if (loadingElement) loadingElement.hidden = true;
+        this.babies.forEach(baby => {
+            const active = Number(baby.id) === Number(current?.id);
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'baby-switcher-option';
+            button.dataset.babyOption = String(baby.id);
+            button.textContent = String(baby.name || '宝宝');
+            button.disabled = total <= 1;
+            button.setAttribute('aria-pressed', String(active));
+            button.setAttribute('aria-label', active
+                ? `当前宝宝：${button.textContent}`
+                : `切换到 ${button.textContent}`);
+            button.title = active ? `当前宝宝：${button.textContent}` : `切换到 ${button.textContent}`;
+            if (active) button.setAttribute('aria-current', 'true');
+            root.insertBefore(button, loadingElement || null);
+        });
+        this.positionIndicator(root, animate);
+        root.dataset.babySwitcherReady = 'true';
+    },
+
+    positionIndicator(root, animate = true) {
+        const indicator = root.querySelector('.baby-switcher-indicator');
+        const active = root.querySelector('[data-baby-option][aria-current="true"]');
+        if (!indicator || !active) return;
+        const rootRect = root.getBoundingClientRect();
+        const activeRect = active.getBoundingClientRect();
+        const reduced = window.MotionFX?.reducedMotion.matches;
+        const x = activeRect.left - rootRect.left - root.clientLeft;
+        const y = activeRect.top - rootRect.top - root.clientTop;
+
+        if (!animate || reduced) indicator.style.transition = 'none';
+        indicator.style.width = `${activeRect.width}px`;
+        indicator.style.height = `${activeRect.height}px`;
+        indicator.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+        indicator.style.opacity = '1';
+        if (!animate || reduced) {
+            void indicator.offsetWidth;
+            indicator.style.transition = '';
+        }
+    },
+
+    bind(root) {
+        if (!(root instanceof HTMLElement) || root.dataset.babySwitcherBound === 'true') return;
+        root.dataset.babySwitcherBound = 'true';
+        root.addEventListener('click', event => {
+            const button = event.target.closest('[data-baby-option]');
+            if (!button || button.disabled) return;
+            this.activate(Number(button.dataset.babyOption));
+        });
+        root.addEventListener('keydown', event => {
+            if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+            const options = [...root.querySelectorAll('[data-baby-option]:not(:disabled)')];
+            const currentIndex = options.indexOf(event.target.closest('[data-baby-option]'));
+            if (currentIndex < 0 || options.length <= 1) return;
+            event.preventDefault();
+            const direction = event.key === 'ArrowRight' ? 1 : -1;
+            const target = options[(currentIndex + direction + options.length) % options.length];
+            this.activate(Number(target.dataset.babyOption));
+        });
+    },
+
+    initTree(root = document) {
+        if (root.matches?.('[data-baby-switcher]')) {
+            this.renderControl(root);
+            this.bind(root);
+        }
+        root.querySelectorAll?.('[data-baby-switcher]').forEach(control => {
+            this.renderControl(control);
+            this.bind(control);
+        });
+    },
+
+    async activate(babyId) {
+        if (!babyId || babyId === this.activeBabyId) return;
+        const controls = document.querySelectorAll('[data-baby-switcher]');
+        const restoreFocus = Boolean(document.activeElement?.closest('[data-baby-switcher]'));
+        controls.forEach(control => control.classList.add('is-busy'));
+        try {
+            const data = await api('/api/auth/preferences', {
+                method: 'PATCH',
+                body: JSON.stringify({ active_baby_id: babyId }),
+            });
+            this.activeBabyId = Number(data.active_baby_id) || babyId;
+            document.documentElement.dataset.activeBabyId = String(this.activeBabyId);
+            window.BabyTheme?.apply(data.baby?.color || this.activeBaby()?.color);
+            this.renderAll();
+            if (restoreFocus) {
+                requestAnimationFrame(() => {
+                    document.querySelector('[data-baby-option][aria-current="true"]')?.focus({ preventScroll: true });
+                });
+            }
+            document.dispatchEvent(new CustomEvent('baby-tracker:baby-changed', {
+                detail: {
+                    baby_id: this.activeBabyId,
+                    baby: data.baby || this.activeBaby(),
+                },
+            }));
+        } catch (error) {
+            this.renderAll();
+            showToast(error.message || '切换宝宝失败', 'error');
+        } finally {
+            controls.forEach(control => control.classList.remove('is-busy'));
+        }
+    },
+
+    start() {
+        if (this._bound) return;
+        this._bound = true;
+        this.initTree(document);
+        const loadBabies = () => this.load().catch(error => {
+            showToast(error.message || '加载宝宝列表失败', 'error');
+        });
+        const positionControls = () => {
+            document.querySelectorAll('[data-baby-switcher]').forEach(control => {
+                this.positionIndicator(control, false);
+            });
+        };
+        window.addEventListener('resize', positionControls, { passive: true });
+        document.fonts?.ready.then(positionControls);
+        if (document.querySelector('[data-baby-switcher]')) loadBabies();
+        const observer = new MutationObserver(records => {
+            records.forEach(record => {
+                record.addedNodes.forEach(node => {
+                    if (node.nodeType !== Node.ELEMENT_NODE) return;
+                    this.initTree(node);
+                    if (node.matches?.('[data-baby-switcher]') || node.querySelector?.('[data-baby-switcher]')) {
+                        loadBabies();
+                    }
+                });
+            });
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+    },
+};
+window.BabySwitcher = BabySwitcher;
+
+function syncToastSuffix(data) {
+    const count = Array.isArray(data?.synced_baby_ids) ? data.synced_baby_ids.length : 0;
+    return count > 0 ? `，已同步到 ${count} 个宝宝` : '';
+}
+
 // ── Toast ─────────────────────────────────────────────────
 const TOAST_VISIBLE_LIMIT = 3;
 const TOAST_STACK_OFFSET = 10;
@@ -35,6 +278,8 @@ const TOAST_TYPES = {
     warning: { icon: 'triangle-alert', duration: 4400 },
     error: { icon: 'circle-alert', duration: 5200 },
 };
+
+document.addEventListener('DOMContentLoaded', () => BabySwitcher.start(), { once: true });
 
 function resolveToastType(message, requestedType) {
     if (Object.prototype.hasOwnProperty.call(TOAST_TYPES, requestedType)) return requestedType;
@@ -167,24 +412,42 @@ function showToast(message, typeOrOptions = null) {
 // ── API Helper ───────────────────────────────────────────
 async function api(url, options = {}) {
     url = appUrl(url);
+    const method = String(options.method || 'GET').toUpperCase();
     // GET 请求加时间戳防缓存
-    if (!options.method || options.method === 'GET') {
+    if (method === 'GET') {
         const sep = url.includes('?') ? '&' : '?';
         url = `${url}${sep}_t=${Date.now()}`;
+    }
+    const headers = {
+        'Content-Type': 'application/json',
+        ...(options.headers || {}),
+    };
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && !headers['Idempotency-Key']) {
+        headers['Idempotency-Key'] = globalThis.crypto?.randomUUID?.()
+            || `web-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     }
     const resp = await fetch(url, {
         cache: 'no-store',
         ...options,
-        headers: {
-            'Content-Type': 'application/json',
-            ...(options.headers || {}),
-        },
+        headers,
     });
     if (!resp.ok) {
         const err = await resp.json().catch(() => ({ error: resp.statusText }));
-        throw new Error(err.error || '请求失败');
+        const message = err?.error?.message || err?.error || resp.statusText || '请求失败';
+        const apiError = new Error(message);
+        apiError.status = resp.status;
+        apiError.code = err?.error?.code;
+        apiError.details = err?.error?.details;
+        throw apiError;
     }
     return resp.json();
+}
+
+function apiItems(payload) {
+    if (Array.isArray(payload)) return payload;
+    if (Array.isArray(payload?.data)) return payload.data;
+    if (Array.isArray(payload?.babies)) return payload.babies;
+    return [];
 }
 
 // ── HTML Escape ──────────────────────────────────────────
@@ -689,7 +952,7 @@ async function _saveEditRecord(id) {
     };
 
     try {
-        const result = await api(`/api/records/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+        const result = await api(`/api/records/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
         showToast('记录已更新');
         closeEditModal();
         // 将 API 返回的概览数据传递给回调，避免二次 GET 请求

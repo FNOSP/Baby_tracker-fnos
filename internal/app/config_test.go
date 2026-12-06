@@ -40,3 +40,18 @@ func TestNormalizeGatewayPrefix(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadConfigUsesDefaultListenerAndAdminBootstrapPassword(t *testing.T) {
+	t.Setenv("BABY_TRACKER_LISTEN_ADDRESS", "")
+	t.Setenv("PORT", "")
+	t.Setenv("BABY_TRACKER_ADMIN_PASSWORD", "bootstrap-password")
+
+	cfg := LoadConfig()
+
+	if cfg.ListenAddress != defaultListenAddress {
+		t.Fatalf("listen address = %q, want %q", cfg.ListenAddress, defaultListenAddress)
+	}
+	if cfg.InitialAdminPassword != "bootstrap-password" {
+		t.Fatalf("initial admin password = %q", cfg.InitialAdminPassword)
+	}
+}

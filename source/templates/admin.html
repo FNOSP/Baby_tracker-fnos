@@ -6,10 +6,12 @@
 <div class="app-page admin-page fade-in">
     <div class="page-header flex items-center justify-between">
         <h1 class="page-title text-xl font-semibold">管理</h1>
-        <a href="/" class="btn-secondary text-text-muted hover:text-text-secondary transition-colors text-sm flex items-center gap-1">
-            <i data-lucide="arrow-left" class="w-4 h-4"></i>
-            返回
-        </a>
+        <div class="page-actions">
+            <div class="baby-switcher is-loading{% if not has_multiple_babies %} is-hidden{% endif %}" data-baby-switcher role="group" aria-label="切换当前宝宝">
+                <span class="baby-switcher-indicator" aria-hidden="true"></span>
+                <span class="baby-switcher-loading" data-baby-loading aria-live="polite">加载中</span>
+            </div>
+        </div>
     </div>
 
     {% if current_user and current_user.role == 'admin' %}
@@ -203,7 +205,7 @@
         </details>
     </div>
 
-    <!-- 婴儿信息 -->
+    <!-- 宝宝信息 -->
     <div class="card admin-card">
         <details class="admin-details">
             <summary class="admin-details-header" aria-controls="baby-info-panel">
@@ -211,45 +213,101 @@
                     <i data-lucide="baby" class="admin-details-leading-icon text-accent flex-shrink-0"></i>
                     <span class="admin-details-copy">
                         <span class="admin-details-title-row">
-                            <span class="admin-details-title">婴儿信息</span>
+                            <span class="admin-details-title">宝宝信息</span>
                         </span>
-                        <span class="admin-details-description">姓名、出生日期、体重与早产标记</span>
+                        <span class="admin-details-description">管理多个宝宝、资料与同时记录</span>
                     </span>
                 </span>
                 <i data-lucide="chevron-down" class="w-4 h-4 text-text-muted flex-shrink-0 admin-details-icon"></i>
             </summary>
             <div id="baby-info-panel" class="admin-details-panel">
                 <div class="admin-details-panel-inner admin-details-content">
-                    <div class="space-y-4">
-                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div class="baby-management">
+                        <div class="baby-management-toolbar">
                             <div>
-                                <label class="field-label" for="baby-name">姓名</label>
-                                <input type="text" id="baby-name" class="input-field" placeholder="宝宝姓名">
+                                <p class="text-sm text-text-secondary font-medium">宝宝列表</p>
+                                <p id="baby-list-summary" class="text-[11px] text-text-muted mt-0.5">正在加载</p>
                             </div>
-                            <div>
-                                <label class="field-label" for="baby-gender">性别</label>
-                                <select id="baby-gender" class="input-field">
-                                    <option value="male">男</option>
-                                    <option value="female">女</option>
-                                </select>
-                            </div>
-                            <div>
-                                <label class="field-label" for="baby-birth">出生日期</label>
-                                <input type="date" id="baby-birth" class="input-field font-mono">
-                            </div>
-                            <div>
-                                <label class="field-label" for="baby-weight">体重 (kg)</label>
-                                <input type="number" id="baby-weight" class="input-field font-mono" step="0.1" min="0.5" max="10" placeholder="3.0">
-                            </div>
-                            <div>
-                                <label class="field-label" for="baby-premature">婴儿类型</label>
-                                <label class="flex items-center gap-2 cursor-pointer h-[38px]">
-                                    <input type="checkbox" id="baby-premature" class="w-4 h-4 rounded border-border bg-surface accent-teal-500">
-                                    <span class="text-sm text-text-secondary">高危早产儿（增加6次专属随访）</span>
-                                </label>
-                            </div>
+                            <button type="button" class="btn-primary text-xs flex items-center gap-1.5" data-add-baby onclick="showBabyModal()">
+                                <i data-lucide="plus" class="w-3.5 h-3.5" aria-hidden="true"></i>
+                                添加宝宝
+                            </button>
                         </div>
-                        <button class="btn-primary text-sm" onclick="saveBaby()">保存信息</button>
+                        <div id="baby-list" class="baby-list" role="list" aria-live="polite" aria-busy="true">
+                            <p class="baby-list-loading" role="status">正在加载宝宝列表</p>
+                        </div>
+
+                        <section class="baby-sync-block" aria-labelledby="sync-settings-title">
+                            <div class="baby-sync-header">
+                                <div>
+                                    <h3 id="sync-settings-title" class="baby-sync-title">一键同时记录</h3>
+                                    <p id="sync-settings-status" class="baby-sync-status">新增记录会同步到目标宝宝，可按需开启编辑和删除联动</p>
+                                </div>
+                                <button id="sync-settings-toggle" type="button" class="admin-switch" role="switch"
+                                        aria-checked="false" aria-label="开启一键同时记录" onclick="toggleSyncSettings()">
+                                    <i data-lucide="copy-plus" class="admin-switch-icon" aria-hidden="true"></i>
+                                    <span class="admin-switch-thumb" aria-hidden="true"></span>
+                                </button>
+                            </div>
+                            <details id="sync-settings-editor" class="baby-sync-editor" hidden>
+                                <summary class="baby-sync-editor-summary">
+                                    <span class="baby-sync-editor-title">编辑同步配置</span>
+                                    <span id="sync-settings-editor-summary" class="baby-sync-editor-meta">选择记录项目和目标宝宝</span>
+                                    <i data-lucide="chevron-down" class="baby-sync-editor-icon" aria-hidden="true"></i>
+                                </summary>
+                                <div id="sync-settings-options" class="baby-sync-options">
+                                    <div>
+                                        <label class="field-label" for="sync-record-types">需要同时记录的项目</label>
+                                        <select id="sync-record-types" class="input-field" multiple data-placeholder="选择记录项目">
+                                            <option value="feed">喂养</option>
+                                            <option value="excrete">排泄</option>
+                                            <option value="supplement">补充</option>
+                                            <option value="symptom">症状</option>
+                                            <option value="vaccine">疫苗接种</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label class="field-label" for="sync-target-babies">同步到</label>
+                                        <select id="sync-target-babies" class="input-field" multiple data-placeholder="选择目标宝宝">
+                                            <option value="">加载中</option>
+                                        </select>
+                                    </div>
+                                    <div class="baby-sync-behaviors" role="group" aria-label="联动操作">
+                                        <div class="baby-sync-behavior">
+                                            <div class="baby-sync-behavior-copy">
+                                                <span class="baby-sync-behavior-title">同步编辑</span>
+                                                <span class="baby-sync-behavior-description">修改任一同步副本时，其他宝宝的副本一起更新</span>
+                                            </div>
+                                            <button id="sync-edit-toggle" type="button" class="admin-switch" role="switch"
+                                                    aria-checked="false" aria-label="同步编辑"
+                                                    onclick="toggleSyncEditSetting()">
+                                                <i data-lucide="pencil" class="admin-switch-icon" aria-hidden="true"></i>
+                                                <span class="admin-switch-thumb" aria-hidden="true"></span>
+                                            </button>
+                                        </div>
+                                        <div class="baby-sync-behavior">
+                                            <div class="baby-sync-behavior-copy">
+                                                <span class="baby-sync-behavior-title">同步删除</span>
+                                                <span class="baby-sync-behavior-description">删除任一同步副本时，整组记录一起移除</span>
+                                            </div>
+                                            <button id="sync-delete-toggle" type="button" class="admin-switch" role="switch"
+                                                    aria-checked="false" aria-label="同步删除"
+                                                    onclick="toggleSyncDeleteSetting()">
+                                                <i data-lucide="trash-2" class="admin-switch-icon" aria-hidden="true"></i>
+                                                <span class="admin-switch-thumb" aria-hidden="true"></span>
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <div class="baby-sync-actions">
+                                        <span class="baby-sync-note">源宝宝始终记录，目标宝宝收到可联动的独立副本</span>
+                                        <div class="baby-sync-action-buttons">
+                                            <button type="button" class="btn-danger text-xs" onclick="deleteSyncSettings()">删除同步规则</button>
+                                            <button type="button" class="btn-primary text-xs" onclick="saveSyncSettings()">保存并开启</button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </details>
+                        </section>
                     </div>
                 </div>
             </div>
@@ -487,6 +545,50 @@
                 </div>
             </div>
         </details>
+    </div>
+</div>
+
+<!-- 宝宝资料弹窗 -->
+<div id="baby-modal" class="app-modal hidden items-center justify-center" role="dialog" aria-modal="true" aria-labelledby="baby-modal-title">
+    <div class="app-modal-panel">
+        <h3 id="baby-modal-title" class="app-modal-title mb-4">添加宝宝</h3>
+        <input type="hidden" id="baby-modal-id">
+        <div class="baby-editor-grid">
+            <div>
+                <label class="field-label" for="baby-modal-name">姓名</label>
+                <input type="text" id="baby-modal-name" class="input-field" maxlength="40" placeholder="宝宝姓名">
+            </div>
+            <div>
+                <label class="field-label" for="baby-modal-gender">性别</label>
+                <select id="baby-modal-gender" class="input-field">
+                    <option value="male">男</option>
+                    <option value="female">女</option>
+                </select>
+            </div>
+            <div>
+                <label class="field-label" for="baby-modal-birth">出生日期</label>
+                <input type="date" id="baby-modal-birth" class="input-field font-mono">
+            </div>
+            <div>
+                <label class="field-label" for="baby-modal-weight">体重 (kg)</label>
+                <input type="number" id="baby-modal-weight" class="input-field font-mono" step="0.1" min="0.5" max="10" placeholder="3.0">
+            </div>
+            <div class="baby-editor-color-field">
+                <label class="field-label" for="baby-modal-color">宝宝主题色</label>
+                <input type="color" id="baby-modal-color" class="input-field" value="#00e5a0">
+            </div>
+            <label class="baby-premature-option">
+                <input type="checkbox" id="baby-modal-premature" class="w-4 h-4 rounded border-border bg-surface accent-teal-500">
+                <span>
+                    <span class="text-sm text-text-secondary">高危早产儿</span>
+                    <span class="text-[11px] text-text-muted">增加 6 次专属随访</span>
+                </span>
+            </label>
+        </div>
+        <div class="modal-actions">
+            <button type="button" class="btn-secondary text-sm" onclick="closeBabyModal()">取消</button>
+            <button type="button" class="btn-primary text-sm" onclick="saveBaby()">保存</button>
+        </div>
     </div>
 </div>
 
