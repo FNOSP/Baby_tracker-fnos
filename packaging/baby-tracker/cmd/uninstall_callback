@@ -2,4 +2,74 @@
 
 ### This script is called after the user uninstalls the application.
 
+set -u
+
+choice_file="${TRIM_PKGVAR:-}/uninstall_keep_data"
+share_paths_file="${TRIM_PKGVAR:-}/uninstall_data_share_paths"
+
+fail() {
+    if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
+        printf '%s\n' "$1" > "${TRIM_TEMP_LOGFILE}"
+    fi
+    exit 1
+}
+
+choice="${wizard_keep_data:-}"
+if [ -r "${choice_file}" ]; then
+    choice="$(head -n 1 "${choice_file}" | tr -d '[:space:]')"
+fi
+
+case "${choice}" in
+    ''|keep)
+        exit 0
+        ;;
+    delete)
+        ;;
+    *)
+        fail "卸载数据处理方式无效，未删除任何数据。"
+        ;;
+esac
+
+share_paths="${TRIM_DATA_SHARE_PATHS:-}"
+if [ -r "${share_paths_file}" ]; then
+    share_paths="$(head -n 1 "${share_paths_file}")"
+fi
+share_path="${share_paths%%:*}"
+[ -n "${share_path}" ] || fail "未找到 Baby Tracker 数据目录，未执行删除。"
+
+case "${share_path}" in
+    /*)
+        ;;
+    *)
+        fail "Baby Tracker 数据目录不是绝对路径，未执行删除。"
+        ;;
+esac
+
+if [ -L "${share_path}" ]; then
+    link_target="$(readlink "${share_path}")" || fail "无法读取 Baby Tracker 数据目录。"
+    case "${link_target}" in
+        /*) share_path="${link_target}" ;;
+        *) share_path="$(dirname "${share_path}")/${link_target}" ;;
+    esac
+fi
+
+parent_dir="$(dirname "${share_path}")"
+base_name="$(basename "${share_path}")"
+[ -d "${parent_dir}" ] || fail "Baby Tracker 数据目录不存在，未执行删除。"
+resolved_parent="$(cd -P "${parent_dir}" && pwd -P)" \
+    || fail "无法解析 Baby Tracker 数据目录。"
+resolved_path="${resolved_parent}/${base_name}"
+
+case "${resolved_path}" in
+    */baby-tracker/data)
+        ;;
+    *)
+        fail "数据目录不符合 Baby Tracker 安全边界，未执行删除。"
+        ;;
+esac
+
+if [ -e "${resolved_path}" ] || [ -L "${resolved_path}" ]; then
+    rm -rf -- "${resolved_path}" || fail "删除 Baby Tracker 数据失败，请检查目录权限。"
+fi
+
 exit 0

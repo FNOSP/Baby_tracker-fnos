@@ -1,0 +1,33 @@
+[
+  {
+    "stepTitle": "卸载 Baby Tracker",
+    "items": [
+      {
+        "type": "radio",
+        "field": "wizard_keep_data",
+        "label": "数据处理",
+        "initValue": "keep",
+        "options": [
+          {
+            "label": "保留数据",
+            "value": "keep"
+          },
+          {
+            "label": "删除数据",
+            "value": "delete"
+          }
+        ],
+        "rules": [
+          {
+            "required": true,
+            "message": "请选择卸载时如何处理数据"
+          }
+        ]
+      },
+      {
+        "type": "tips",
+        "helpText": "默认保留 data-share 中的宝宝记录、账号、备份和设置。选择“删除数据”后，卸载完成时会永久删除 Baby Tracker 的本地数据目录，且无法恢复。"
+      }
+    ]
+  }
+]

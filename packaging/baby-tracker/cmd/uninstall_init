@@ -1,5 +1,43 @@
 #!/bin/bash
 
 set -u
-"$(dirname "$0")/main" stop || true
+
+choice="${wizard_keep_data:-keep}"
+choice_file="${TRIM_PKGVAR:-}/uninstall_keep_data"
+share_paths_file="${TRIM_PKGVAR:-}/uninstall_data_share_paths"
+
+fail() {
+    if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
+        printf '%s\n' "$1" > "${TRIM_TEMP_LOGFILE}"
+    fi
+    exit 1
+}
+
+case "${choice}" in
+    keep|delete)
+        ;;
+    *)
+        fail "卸载数据处理方式无效，请重新选择。"
+        ;;
+esac
+
+stopped=1
+"$(dirname "$0")/main" stop || stopped=0
+
+if [ "${stopped}" -ne 1 ]; then
+    if [ "${choice}" = "delete" ]; then
+        fail "应用未能停止运行，已取消删除数据。请稍后重试卸载。"
+    fi
+    exit 0
+fi
+
+if [ -n "${TRIM_PKGVAR:-}" ] && [ -d "${TRIM_PKGVAR}" ]; then
+    printf '%s\n' "${choice}" > "${choice_file}.tmp.$$" \
+        && mv "${choice_file}.tmp.$$" "${choice_file}" \
+        || true
+    printf '%s\n' "${TRIM_DATA_SHARE_PATHS:-}" > "${share_paths_file}.tmp.$$" \
+        && mv "${share_paths_file}.tmp.$$" "${share_paths_file}" \
+        || true
+fi
+
 exit 0

@@ -220,6 +220,11 @@ grep -q 'baby-tracker-linux-arm64' "${PACK_DIR}/cmd/main"
 grep -q 'BABY_TRACKER_GATEWAY_SOCKET' "${PACK_DIR}/cmd/main"
 grep -q 'validate_service_values' "${PACK_DIR}/cmd/main"
 bash -n "${PACK_DIR}/cmd/main"
+[ -s "${PACK_DIR}/wizard/uninstall" ]
+jq -e '.[0].items[] | select(.field == "wizard_keep_data" and .initValue == "keep")' \
+    "${PACK_DIR}/wizard/uninstall" >/dev/null
+bash -n "${PACK_DIR}/cmd/uninstall_init"
+bash -n "${PACK_DIR}/cmd/uninstall_callback"
 
 log "Validating data-share mapping and listener parser"
 rm -rf "${BUILD_DIR}/launcher-test"
@@ -260,6 +265,40 @@ mkdir -p "${BUILD_DIR}/launcher-test/share/baby-tracker/data" "${BUILD_DIR}/laun
         exit 1
     fi
 )
+
+log "Validating uninstall data retention and deletion"
+UNINSTALL_TEST_DIR="${BUILD_DIR}/uninstall-test"
+UNINSTALL_SHARE_DIR="${UNINSTALL_TEST_DIR}/share/baby-tracker/data"
+UNINSTALL_VAR_DIR="${UNINSTALL_TEST_DIR}/var"
+rm -rf "${UNINSTALL_TEST_DIR}"
+mkdir -p "${UNINSTALL_SHARE_DIR}" "${UNINSTALL_VAR_DIR}" \
+    "${UNINSTALL_TEST_DIR}/app" "${UNINSTALL_TEST_DIR}/etc" "${UNINSTALL_TEST_DIR}/tmp"
+printf 'keep' > "${UNINSTALL_SHARE_DIR}/retained-data"
+TRIM_APPDEST="${UNINSTALL_TEST_DIR}/app" \
+TRIM_PKGVAR="${UNINSTALL_VAR_DIR}" \
+TRIM_PKGETC="${UNINSTALL_TEST_DIR}/etc" \
+TRIM_PKGTMP="${UNINSTALL_TEST_DIR}/tmp" \
+TRIM_DATA_SHARE_PATHS="${UNINSTALL_SHARE_DIR}" \
+wizard_keep_data="keep" \
+    bash "${PACK_DIR}/cmd/uninstall_init"
+[ "$(cat "${UNINSTALL_VAR_DIR}/uninstall_keep_data")" = "keep" ]
+TRIM_PKGVAR="${UNINSTALL_VAR_DIR}" \
+TRIM_DATA_SHARE_PATHS="${UNINSTALL_SHARE_DIR}" \
+wizard_keep_data="keep" \
+    bash "${PACK_DIR}/cmd/uninstall_callback"
+[ -f "${UNINSTALL_SHARE_DIR}/retained-data" ]
+
+TRIM_APPDEST="${UNINSTALL_TEST_DIR}/app" \
+TRIM_PKGVAR="${UNINSTALL_VAR_DIR}" \
+TRIM_PKGETC="${UNINSTALL_TEST_DIR}/etc" \
+TRIM_PKGTMP="${UNINSTALL_TEST_DIR}/tmp" \
+TRIM_DATA_SHARE_PATHS="${UNINSTALL_SHARE_DIR}" \
+wizard_keep_data="delete" \
+    bash "${PACK_DIR}/cmd/uninstall_init"
+TRIM_PKGVAR="${UNINSTALL_VAR_DIR}" \
+TRIM_DATA_SHARE_PATHS="${UNINSTALL_SHARE_DIR}" \
+    bash "${PACK_DIR}/cmd/uninstall_callback"
+[ ! -e "${UNINSTALL_SHARE_DIR}" ]
 
 log "Building local smoke-test binary"
 (
