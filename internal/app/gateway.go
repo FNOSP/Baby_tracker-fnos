@@ -14,7 +14,7 @@ import (
 )
 
 // Bump when browser-loaded styles or scripts change so open clients fetch matching assets.
-const assetVersion = "2026-12-07.6"
+const assetVersion = "2026-12-07.14"
 
 type gatewayConnKey struct{}
 
