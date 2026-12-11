@@ -1,5 +1,5 @@
 appname               = baby-tracker
-version               = 2.0.0
+version               = 2.0.1
 display_name          = Baby Tracker
 desc                  = <p>Baby Tracker 用于记录新生儿与婴幼儿的喂养、排泄、成长和健康数据，所有数据保存在飞牛本地。</p><p>应用支持 Home Assistant 集成：在“管理 > 管理配置”生成 API 密钥，然后在“Home Assistant 集成”中配置服务地址并生成 YAML。</p><p><strong>重置管理密码：</strong>从飞牛桌面重新进入应用，通过统一网关一键登录，在“管理 > 管理配置”点击“修改管理密码”。</p>
 source                = thirdparty
@@ -15,4 +15,4 @@ service_port          = 8964
 checkport             = false
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 2.0.0：新增多宝宝和主题色、同步编辑/删除、农历显示及最近记录分批加载；备份升级到版本 5；REST API 新增统一错误、分页、幂等和严格校验，密码变更使旧会话失效；增强登录与注册限流、安全管理密码初始化；完善飞牛网关访问、data-share 持久化、直连 MCP 和下载行为；统一侧边导航、页签、日历和筛选的滑块选中动效，修复移动端悬浮导航及跨浏览器页面切换问题；卸载时新增数据保留或删除选择。
+changelog             = 2.0.1：卸载时新增数据保留或删除选择；统一侧边导航、成长页签、日历、筛选和宝宝切换器的滑块选中动效；优化页面切换动画并修复移动端悬浮导航、Firefox 页面压缩、iOS Safari 入场动画和成长页签选中态问题。2.0.0：新增多宝宝和主题色、同步编辑/删除、农历显示及最近记录分批加载；备份升级到版本 5；REST API 新增统一错误、分页、幂等和严格校验，密码变更使旧会话失效；增强登录与注册限流、安全管理密码初始化；完善飞牛网关访问、data-share 持久化、直连 MCP 和下载行为。

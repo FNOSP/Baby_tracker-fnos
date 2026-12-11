@@ -24,7 +24,7 @@ const (
 	mcpDefaultListLimit       = 50
 	mcpMaxListLimit           = 200
 	mcpRecentDataDays         = 30
-	mcpToolVersion            = "2.0.0"
+	mcpToolVersion            = "2.0.1"
 	mcpListRecordsDescription = "列出指定日期或日期范围内的记录，按时间倒序分页返回"
 )
 

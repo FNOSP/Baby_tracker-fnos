@@ -194,8 +194,8 @@ Release 工作流使用 `FNOS_SIGNING_KEY_BASE64` 与 `FNOS_SIGNING_CERT_BASE64`
 推送 `v*` 标签后，[release.yml](.github/workflows/release.yml) 会自动构建、测试并发布 FPK：
 
 ```bash
-git tag v2.0.0
-git push origin v2.0.0
+git tag v2.0.1
+git push origin v2.0.1
 ```
 
 标签版本必须与 `packaging/baby-tracker/manifest` 中的 `version` 一致。
