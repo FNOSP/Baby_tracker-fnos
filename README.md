@@ -56,6 +56,8 @@ Baby Tracker 的独立飞牛 fnOS FPK 仓库。应用后端采用 Go 原生二�
 - 默认仅通过飞牛统一网关访问，可按需开放额外 TCP 监听。
 - MCP 只在管理员显式开启且额外 TCP 直连可用时开放；统一网关不提供 MCP。
 
+上游同步、冲突处理和发布审查必须遵守 [飞牛定制版维护契约](docs/FNOS_CUSTOMIZATION.md)。
+
 ## 配置指南
 
 | 配置项 | 操作 |
@@ -194,8 +196,8 @@ Release 工作流使用 `FNOS_SIGNING_KEY_BASE64` 与 `FNOS_SIGNING_CERT_BASE64`
 推送 `v*` 标签后，[release.yml](.github/workflows/release.yml) 会自动构建、测试并发布 FPK：
 
 ```bash
-git tag v2.0.1
-git push origin v2.0.1
+git tag v2.1.1
+git push origin v2.1.1
 ```
 
 标签版本必须与 `packaging/baby-tracker/manifest` 中的 `version` 一致。

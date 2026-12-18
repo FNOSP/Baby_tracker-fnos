@@ -232,6 +232,11 @@ validate_package() {
     grep -q 'function loadMcpApiKey' "${SERVER_DIR}/static/js/admin.js" || die "MCP key loader is missing."
     grep -q 'function toggleMcpService' "${SERVER_DIR}/static/js/admin.js" || die "MCP switch handler is missing."
     grep -q 'function updateMcpServiceStatus' "${SERVER_DIR}/static/js/admin.js" || die "MCP service status synchronization is missing."
+    if grep -Eq \
+        'https://cdn\.tailwindcss\.com|https://unpkg\.com/lucide@|https://cdn\.jsdelivr\.net/npm/chart\.js@|fonts\.(googleapis|gstatic)\.com' \
+        "${SERVER_DIR}/templates/base.html" "${SERVER_DIR}/templates/trends.html"; then
+        die "Packaged frontend still depends on an external CDN or font host."
+    fi
 
     grep -q 'TRIM_DATA_SHARE_PATHS' "${PACK_DIR}/cmd/main" || die "data-share mapping is missing."
     grep -q 'BABY_TRACKER_GATEWAY_SOCKET' "${PACK_DIR}/cmd/main" || die "Gateway Unix Socket is missing."
@@ -243,6 +248,8 @@ validate_package() {
     fi
 
     jq empty "${PACK_DIR}/config/privilege"
+    jq -e '.defaults."run-as" == "package" and .username == "baby_tracker" and .groupname == "baby_tracker"' \
+        "${PACK_DIR}/config/privilege" >/dev/null || die "fnOS package identity is incomplete."
     jq empty "${PACK_DIR}/config/resource"
     jq -e '."data-share".shares | any(.name == "baby-tracker/data")' "${PACK_DIR}/config/resource" >/dev/null || die "data-share resource is incomplete."
     jq empty "${PACK_DIR}/app/ui/config"

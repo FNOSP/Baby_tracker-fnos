@@ -46,6 +46,22 @@ command -v jq >/dev/null 2>&1 || {
 
 mkdir -p "${BUILD_DIR}"
 
+log "Checking fnOS maintenance contract"
+[ -s "${ROOT_DIR}/docs/FNOS_CUSTOMIZATION.md" ] || {
+    printf '[test] ERROR: docs/FNOS_CUSTOMIZATION.md is missing.\n' >&2
+    exit 1
+}
+grep -q 'docs/FNOS_CUSTOMIZATION.md' "${ROOT_DIR}/AGENTS.md" \
+    || {
+        printf '[test] ERROR: AGENTS.md must reference the fnOS maintenance contract.\n' >&2
+        exit 1
+    }
+grep -q 'docs/FNOS_CUSTOMIZATION.md' "${ROOT_DIR}/README.md" \
+    || {
+        printf '[test] ERROR: README.md must reference the fnOS maintenance contract.\n' >&2
+        exit 1
+    }
+
 log "Checking Go formatting"
 unformatted="$(gofmt -l "${ROOT_DIR}/cmd" "${ROOT_DIR}/internal")"
 if [ -n "${unformatted}" ]; then
@@ -194,6 +210,18 @@ grep -q 'id="mcp-settings-details"' "${SOURCE_DIR}/templates/admin.html"
 grep -q 'data-generate-mcp-key' "${SOURCE_DIR}/templates/admin.html"
 grep -q '/api/mcp/config' "${ROOT_DIR}/internal/app/routes.go"
 grep -q 'mcpEnabledSetting' "${ROOT_DIR}/internal/app/mcp.go"
+jq -e '.defaults."run-as" == "package" and .username == "baby_tracker" and .groupname == "baby_tracker"' \
+    "${PACK_DIR}/config/privilege" >/dev/null
+jq -e '."data-share".shares | any(.name == "baby-tracker/data")' \
+    "${PACK_DIR}/config/resource" >/dev/null
+jq -e '
+    .".url"."baby-tracker.main"
+    | .gatewayPrefix == "/app/baby-tracker"
+      and .gatewaySocket == "app.sock"
+      and .url == "/app/baby-tracker"
+      and .allUsers == true
+' \
+    "${PACK_DIR}/app/ui/config" >/dev/null
 if grep -q 'data-admin-collapse\|admin-collapse-panel\|toggleAdminCollapse' \
     "${SOURCE_DIR}/templates/admin.html" "${SOURCE_DIR}/static/css/style.css" "${SOURCE_DIR}/static/js/admin.js"; then
     printf '[test] ERROR: legacy JavaScript admin collapse code remains.\n' >&2

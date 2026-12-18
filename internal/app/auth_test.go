@@ -28,3 +28,44 @@ func TestIsPasswordLengthValid(t *testing.T) {
 		})
 	}
 }
+
+func TestAutoSignInGatewaySynchronizesAdminRole(t *testing.T) {
+	application := newTestApp(t)
+	identity := &gatewayIdentity{
+		UserID:   "1000",
+		Username: "fnos-admin",
+		Admin:    true,
+	}
+
+	user, err := application.autoSignInGateway(t.Context(), identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := stringValue(user["role"]); got != "admin" {
+		t.Fatalf("gateway admin role = %q, want admin", got)
+	}
+	if got := stringValue(user["status"]); got != "approved" {
+		t.Fatalf("gateway admin status = %q, want approved", got)
+	}
+
+	identity.Admin = false
+	downgraded, err := application.autoSignInGateway(t.Context(), identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if userID(downgraded) != userID(user) {
+		t.Fatalf("gateway user id changed from %d to %d", userID(user), userID(downgraded))
+	}
+	if got := stringValue(downgraded["role"]); got != "user" {
+		t.Fatalf("downgraded gateway role = %q, want user", got)
+	}
+
+	var storedRole string
+	if err := application.db.QueryRowContext(t.Context(),
+		"SELECT role FROM users WHERE username = ?", identity.Username).Scan(&storedRole); err != nil {
+		t.Fatal(err)
+	}
+	if storedRole != "user" {
+		t.Fatalf("stored gateway role = %q, want user", storedRole)
+	}
+}

@@ -287,16 +287,16 @@ func (a *App) autoSignInGateway(ctx context.Context, identity *gatewayIdentity) 
 	if identity == nil {
 		return nil, errors.New("missing gateway identity")
 	}
+	role := "user"
+	if identity.Admin {
+		role = "admin"
+	}
 	user, err := a.queryOne(ctx, "SELECT * FROM users WHERE username = ?", identity.Username)
 	if err != nil && !isNoRows(err) {
 		return nil, err
 	}
 	id := int64(0)
 	if isNoRows(err) || user == nil {
-		role := "user"
-		if identity.Admin {
-			role = "admin"
-		}
 		result, insertErr := a.db.ExecContext(ctx,
 			"INSERT INTO users (username, password_hash, nickname, role, status) VALUES (?, ?, ?, ?, 'approved')",
 			identity.Username, hashPassword(randomToken(48)), identity.Username, role,
@@ -310,10 +310,6 @@ func (a *App) autoSignInGateway(ctx context.Context, identity *gatewayIdentity) 
 		}
 	} else {
 		id = userID(user)
-		role := stringValue(user["role"])
-		if identity.Admin {
-			role = "admin"
-		}
 		if _, err := a.db.ExecContext(ctx, "UPDATE users SET role = ?, status = 'approved' WHERE id = ?", role, id); err != nil {
 			return nil, fmt.Errorf("update gateway user: %w", err)
 		}
