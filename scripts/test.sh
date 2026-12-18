@@ -66,6 +66,10 @@ if command -v node >/dev/null 2>&1; then
     while IFS= read -r -d '' file; do
         node --check "${file}"
     done < <(find "${SOURCE_DIR}/static" -type f -name '*.js' ! -path '*/vendor/*' -print0)
+    (
+        cd "${ROOT_DIR}"
+        node --test tests/js/*.test.js
+    )
     node - "${SOURCE_DIR}/static/js/app.js" <<'JS'
 const assert = require('assert');
 const fs = require('fs');
