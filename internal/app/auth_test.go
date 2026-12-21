@@ -69,3 +69,76 @@ func TestAutoSignInGatewaySynchronizesAdminRole(t *testing.T) {
 		t.Fatalf("stored gateway role = %q, want user", storedRole)
 	}
 }
+
+func TestAutoSignInGatewayCreatesPrimaryAdminAndKeepsOtherAdmins(t *testing.T) {
+	application := newTestApp(t)
+	if _, err := application.db.ExecContext(t.Context(), "DELETE FROM users"); err != nil {
+		t.Fatal(err)
+	}
+
+	first, err := application.autoSignInGateway(t.Context(), &gatewayIdentity{
+		UserID:   "1000",
+		Username: "first-admin",
+		Admin:    true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if intValue(first["is_primary_admin"]) != 1 {
+		t.Fatalf("first gateway admin is_primary_admin = %d, want 1",
+			intValue(first["is_primary_admin"]))
+	}
+
+	second, err := application.autoSignInGateway(t.Context(), &gatewayIdentity{
+		UserID:   "1001",
+		Username: "second-admin",
+		Admin:    true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := stringValue(second["role"]); got != "admin" {
+		t.Fatalf("second gateway admin role = %q, want admin", got)
+	}
+
+	firstAgain, err := application.autoSignInGateway(t.Context(), &gatewayIdentity{
+		UserID:   "1000",
+		Username: "first-admin",
+		Admin:    true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := stringValue(firstAgain["role"]); got != "admin" {
+		t.Fatalf("returning gateway admin role = %q, want admin", got)
+	}
+	var secondRole string
+	if err := application.db.QueryRowContext(t.Context(),
+		"SELECT role FROM users WHERE username = 'second-admin'").Scan(&secondRole); err != nil {
+		t.Fatal(err)
+	}
+	if secondRole != "admin" {
+		t.Fatalf("second gateway admin role after first returns = %q, want admin", secondRole)
+	}
+
+	demoted, err := application.autoSignInGateway(t.Context(), &gatewayIdentity{
+		UserID:   "1000",
+		Username: "first-admin",
+		Admin:    false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := stringValue(demoted["role"]); got != "user" {
+		t.Fatalf("demoted primary gateway admin role = %q, want user", got)
+	}
+	var secondPrimary int
+	if err := application.db.QueryRowContext(t.Context(), `
+		SELECT is_primary_admin FROM users WHERE username = 'second-admin'`,
+	).Scan(&secondPrimary); err != nil {
+		t.Fatal(err)
+	}
+	if secondPrimary != 1 {
+		t.Fatalf("second administrator is_primary_admin = %d, want 1", secondPrimary)
+	}
+}

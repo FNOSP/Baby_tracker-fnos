@@ -397,7 +397,7 @@ grep -qi '^content-disposition: attachment;' "${SMOKE_DIR}/csv.headers"
 curl -fsS -b "${SMOKE_COOKIE}" -D "${SMOKE_DIR}/backup.headers" \
     "http://127.0.0.1:${SMOKE_PORT}/api/backup/export" -o "${SMOKE_DIR}/direct-backup.json"
 grep -qi '^content-disposition: attachment;' "${SMOKE_DIR}/backup.headers"
-[ "$(jq -r '.version' "${SMOKE_DIR}/direct-backup.json")" = "5" ]
+[ "$(jq -r '.version' "${SMOKE_DIR}/direct-backup.json")" = "6" ]
 
 log "Testing gateway-prefixed downloads and HTML rewriting"
 curl -fsS --unix-socket "${SMOKE_SOCKET}" -c "${SMOKE_DIR}/gateway.cookies" \
@@ -415,7 +415,7 @@ curl -fsS --unix-socket "${SMOKE_SOCKET}" -b "${SMOKE_DIR}/gateway.cookies" \
 [ "$(od -An -tx1 -N3 "${SMOKE_DIR}/gateway.csv" | tr -d '[:space:]')" = "efbbbf" ]
 curl -fsS --unix-socket "${SMOKE_SOCKET}" -b "${SMOKE_DIR}/gateway.cookies" \
     "http://localhost/app/baby-tracker/api/backup/export" -o "${SMOKE_DIR}/gateway-backup.json"
-[ "$(jq -r '.version' "${SMOKE_DIR}/gateway-backup.json")" = "5" ]
+[ "$(jq -r '.version' "${SMOKE_DIR}/gateway-backup.json")" = "6" ]
 
 spoof_status="$(curl -sS -o /dev/null -w '%{http_code}' \
     -H 'X-Trim-Userid: 1000' \

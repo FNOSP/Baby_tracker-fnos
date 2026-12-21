@@ -227,7 +227,8 @@ func (a *App) loadUser(ctx context.Context, id int64) (map[string]any, error) {
 		return nil, errors.New("invalid user id")
 	}
 	return a.queryOne(ctx, `
-		SELECT id, username, password_hash, nickname, role, status, session_version, created_at
+		SELECT id, username, password_hash, nickname, role, status, session_version,
+		       is_primary_admin, elder_mode, elder_ui_scale, elder_text_scale, created_at
 		FROM users WHERE id = ?`, id)
 }
 
@@ -245,6 +246,26 @@ func isApproved(user map[string]any) bool {
 
 func isAdmin(user map[string]any) bool {
 	return isApproved(user) && stringValue(user["role"]) == "admin"
+}
+
+func isPrimaryAdmin(user map[string]any) bool {
+	return isAdmin(user) && intValue(user["is_primary_admin"]) == 1
+}
+
+func normalizeElderMode(user map[string]any) (bool, int64, int64) {
+	uiScale := intValue(user["elder_ui_scale"])
+	if uiScale < elderUIMinScale || uiScale > elderUIMaxScale {
+		uiScale = 100
+	}
+	textScale := intValue(user["elder_text_scale"])
+	if textScale < elderTextMinScale || textScale > elderTextMaxScale {
+		textScale = 100
+	}
+	return intValue(user["elder_mode"]) == 1, uiScale, textScale
+}
+
+func percentRatio(percent int64) string {
+	return strconv.FormatFloat(float64(percent)/100, 'f', 2, 64)
 }
 
 func userID(user map[string]any) int64 {
@@ -314,10 +335,8 @@ func (a *App) autoSignInGateway(ctx context.Context, identity *gatewayIdentity) 
 			return nil, fmt.Errorf("update gateway user: %w", err)
 		}
 	}
-	if identity.Admin {
-		if _, err := a.db.ExecContext(ctx, "UPDATE users SET role = 'user' WHERE role = 'admin' AND id != ?", id); err != nil {
-			return nil, fmt.Errorf("normalize gateway admin role: %w", err)
-		}
+	if err := ensurePrimaryAdmin(ctx, a.db); err != nil {
+		return nil, fmt.Errorf("normalize gateway primary administrator: %w", err)
 	}
 	return a.loadUser(ctx, id)
 }

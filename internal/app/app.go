@@ -27,6 +27,7 @@ type App struct {
 	haMu     sync.Mutex
 	haStates map[int64]string
 	haTimers map[int64]*time.Timer
+	haGens   map[int64]uint64
 
 	loginLimiter *loginRateLimiter
 
@@ -74,6 +75,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		logger:              slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})),
 		haStates:            make(map[int64]string),
 		haTimers:            make(map[int64]*time.Timer),
+		haGens:              make(map[int64]uint64),
 		loginLimiter:        newLoginRateLimiter(),
 		registrationLimiter: newRegistrationRateLimiter(),
 	}
@@ -109,13 +111,16 @@ func (a *App) Close() error {
 	}
 	a.haTimers = make(map[int64]*time.Timer)
 	a.haStates = make(map[int64]string)
+	a.haGens = make(map[int64]uint64)
 	a.haMu.Unlock()
 	return a.db.Close()
 }
 
 // Handler returns the complete middleware and route stack.
 func (a *App) Handler() http.Handler {
-	return a.gatewayMiddleware(a.authMiddleware(a.apiContractMiddleware(a.mux)))
+	return securityHeadersMiddleware(
+		a.gatewayMiddleware(a.authMiddleware(a.apiContractMiddleware(a.mux))),
+	)
 }
 
 // ConnContext marks Unix domain socket connections so gateway headers are only
@@ -125,6 +130,17 @@ func (a *App) ConnContext(ctx context.Context, conn net.Conn) context.Context {
 		return context.WithValue(ctx, gatewayConnKey{}, true)
 	}
 	return ctx
+}
+
+func securityHeadersMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		header := w.Header()
+		header.Set("X-Content-Type-Options", "nosniff")
+		header.Set("X-Frame-Options", "DENY")
+		header.Set("Referrer-Policy", "no-referrer")
+		header.Set("Permissions-Policy", "camera=(), geolocation=(), microphone=()")
+		next.ServeHTTP(w, r)
+	})
 }
 
 // DB exposes the underlying database for command-line maintenance.
