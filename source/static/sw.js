@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'baby-tracker-';
-const CACHE_NAME = `${CACHE_PREFIX}v50`;
+const CACHE_NAME = `${CACHE_PREFIX}v54`;
 const APP_BASE = new URL(self.registration.scope).pathname.replace(/\/+$/, '');
 const appUrl = path => `${APP_BASE}${path}`;
 const STATIC_ASSETS = [
@@ -7,6 +7,7 @@ const STATIC_ASSETS = [
     appUrl('/static/css/style.css'),
     appUrl('/static/js/motion.js'),
     appUrl('/static/js/baby-theme.js'),
+    appUrl('/static/js/theme-preference.js'),
     appUrl('/static/js/theme-controls.js'),
     appUrl('/static/js/growth-calendar-data.js'),
     appUrl('/static/js/app.js'),

@@ -35,59 +35,52 @@
             }
         }
     </script>
-    <script>
-        // 主题初始化（在渲染前执行，避免闪烁）
-        (function() {
-            const saved = localStorage.getItem('theme');
-            if (saved === 'light') document.documentElement.setAttribute('data-theme', 'light');
-        })();
-    </script>
+    <script src="/static/js/theme-preference.js?v={{ asset_version }}"></script>
     <script src="/static/js/baby-theme.js?v={{ asset_version }}"></script>
     <link rel="stylesheet" href="/static/css/style.css?v={{ asset_version }}">
 </head>
-<body class="app-shell bg-base text-text-primary font-sans min-h-screen md:pb-0 md:pl-20">
+<body class="app-shell bg-base text-text-primary font-sans min-h-screen md:pb-0 md:pl-20 md:pr-20">
     <a class="skip-link" href="#spa-content">跳到主要内容</a>
 
     <!-- 桌面端侧边导航 -->
-    <nav id="desktop-nav" class="hidden md:flex fixed left-0 top-0 h-full w-20 bg-surface border-r border-border flex-col items-center py-6 z-50" aria-label="主导航">
-        <span id="desktop-nav-indicator" class="desktop-nav-indicator" aria-hidden="true"></span>
-        <div class="mb-8">
-            <div class="w-10 h-10 rounded-lg bg-accent/10 flex items-center justify-center">
-                <i data-lucide="baby" class="w-5 h-5 text-accent" aria-hidden="true"></i>
-            </div>
-        </div>
-        <div class="flex flex-col gap-2 flex-1">
-            <a href="/" class="nav-item {% if active_page == 'dashboard' %}active{% endif %}" title="总览" aria-label="总览"{% if active_page == 'dashboard' %} aria-current="page"{% endif %}>
-                <i data-lucide="layout-dashboard" class="w-5 h-5" aria-hidden="true"></i>
+    <nav id="desktop-nav" aria-label="主导航">
+        <div class="desktop-nav-module desktop-nav-primary">
+            <span id="desktop-nav-indicator" class="desktop-nav-indicator" aria-hidden="true"></span>
+            <a href="/" class="nav-item h {% if active_page == 'dashboard' %}active{% endif %}" title="总览" aria-label="总览"{% if active_page == 'dashboard' %} aria-current="page"{% endif %}>
+                <i data-lucide="layout-dashboard" class="w-5 h-5 nx" aria-hidden="true"></i>
+                <span class="nav-item-label">总览</span>
             </a>
-            <a href="/trends" class="nav-item {% if active_page == 'trends' %}active{% endif %}" title="趋势" aria-label="趋势"{% if active_page == 'trends' %} aria-current="page"{% endif %}>
-                <i data-lucide="bar-chart-3" class="w-5 h-5" aria-hidden="true"></i>
+            <a href="/trends" class="nav-item h {% if active_page == 'trends' %}active{% endif %}" title="趋势" aria-label="趋势"{% if active_page == 'trends' %} aria-current="page"{% endif %}>
+                <i data-lucide="bar-chart-3" class="w-5 h-5 ny" aria-hidden="true"></i>
+                <span class="nav-item-label">趋势</span>
             </a>
-            <a href="/vaccine" class="nav-item {% if active_page == 'vaccine' %}active{% endif %}" title="成长" aria-label="成长"{% if active_page == 'vaccine' %} aria-current="page"{% endif %}>
-                <i data-lucide="sprout" class="w-5 h-5" aria-hidden="true"></i>
+            <a href="/vaccine" class="nav-item h {% if active_page == 'vaccine' %}active{% endif %}" title="成长" aria-label="成长"{% if active_page == 'vaccine' %} aria-current="page"{% endif %}>
+                <i data-lucide="sprout" class="w-5 h-5 ny" aria-hidden="true"></i>
+                <span class="nav-item-label">成长</span>
             </a>
             {% if current_user and current_user.role == 'admin' %}
-            <a href="/admin" class="nav-item {% if active_page == 'admin' %}active{% endif %}" title="管理" aria-label="管理"{% if active_page == 'admin' %} aria-current="page"{% endif %}>
-                <i data-lucide="settings" class="w-5 h-5" aria-hidden="true"></i>
+            <a href="/admin" class="nav-item h {% if active_page == 'admin' %}active{% endif %}" title="管理" aria-label="管理"{% if active_page == 'admin' %} aria-current="page"{% endif %}>
+                <i data-lucide="settings" class="w-5 h-5 spin" aria-hidden="true"></i>
+                <span class="nav-item-label">管理</span>
             </a>
             {% endif %}
         </div>
-        <!-- 底部用户区域 -->
-        <div class="flex flex-col items-center gap-2">
-            <button class="theme-toggle" type="button" onclick="toggleTheme()" title="切换主题" aria-label="切换主题">
-                <i data-lucide="sun" class="w-4 h-4 theme-icon-sun hidden" aria-hidden="true"></i>
-                <i data-lucide="moon" class="w-4 h-4 theme-icon-moon" aria-hidden="true"></i>
+        <div class="desktop-nav-module desktop-nav-utility" role="group" aria-label="外观与账户">
+            <button class="theme-toggle desktop-nav-button h" type="button" data-theme-toggle onclick="toggleTheme()" title="主题：自动（跟随系统），点击切换" aria-label="主题：自动（跟随系统），点击切换">
+                <i data-lucide="sun-moon" class="w-5 h-5 spin theme-icon-auto" aria-hidden="true"></i>
+                <i data-lucide="sun" class="w-5 h-5 spin theme-icon-light hidden" aria-hidden="true"></i>
+                <i data-lucide="moon" class="w-5 h-5 spin theme-icon-dark hidden" aria-hidden="true"></i>
             </button>
-            <button id="user-avatar-desktop" type="button" class="w-9 h-9 rounded-full bg-accent/10 flex items-center justify-center text-accent text-xs font-bold cursor-pointer" onclick="showNicknameModal()" title="修改昵称" aria-label="修改昵称">
+            <button id="user-avatar-desktop" type="button" class="desktop-nav-button desktop-nav-avatar h" onclick="showNicknameModal()" title="修改昵称" aria-label="修改昵称">
                 {% if current_user %}{{ initial }}{% endif %}
             </button>
             {% if current_user %}
-            <button type="button" onclick="doLogout()" class="text-text-muted hover:text-red-400 transition-colors" title="退出" aria-label="退出登录">
-                <i data-lucide="log-out" class="w-4 h-4" aria-hidden="true"></i>
+            <button type="button" onclick="doLogout()" class="desktop-nav-button desktop-nav-logout h" title="退出" aria-label="退出登录">
+                <i data-lucide="log-out" class="w-5 h-5 nx" aria-hidden="true"></i>
             </button>
             {% else %}
-            <a href="/login" class="text-text-muted hover:text-accent transition-colors" title="登录">
-                <i data-lucide="log-in" class="w-4 h-4"></i>
+            <a href="/login" class="desktop-nav-button desktop-nav-login h" title="登录" aria-label="登录">
+                <i data-lucide="log-in" class="w-5 h-5 nx" aria-hidden="true"></i>
             </a>
             {% endif %}
         </div>
@@ -96,51 +89,57 @@
     <!-- 移动端悬浮导航 -->
     <div id="fab-nav" class="md:hidden">
         <!-- 遮罩层 -->
-        <div id="fab-overlay" class="fixed inset-0 bg-black/40 z-[55] opacity-0 pointer-events-none" onclick="fabClose()" aria-hidden="true"></div>
+        <div id="fab-overlay" class="fixed inset-0 z-[19] opacity-0 pointer-events-none" onclick="fabClose()" aria-hidden="true"></div>
 
         <!-- 展开菜单 -->
-        <div id="fab-menu" class="fixed bottom-20 right-4 z-[56] flex flex-col-reverse gap-2 items-end pointer-events-none" aria-hidden="true">
-            <a href="/" class="fab-item {% if active_page == 'dashboard' %}active{% endif %}" data-fab-link{% if active_page == 'dashboard' %} aria-current="page"{% endif %}>
-                <i data-lucide="layout-dashboard" class="w-5 h-5" aria-hidden="true"></i>
-                <span>总览</span>
-            </a>
-            <a href="/trends" class="fab-item {% if active_page == 'trends' %}active{% endif %}" data-fab-link{% if active_page == 'trends' %} aria-current="page"{% endif %}>
-                <i data-lucide="bar-chart-3" class="w-5 h-5" aria-hidden="true"></i>
-                <span>趋势</span>
-            </a>
-            <a href="/vaccine" class="fab-item {% if active_page == 'vaccine' %}active{% endif %}" data-fab-link{% if active_page == 'vaccine' %} aria-current="page"{% endif %}>
-                <i data-lucide="sprout" class="w-5 h-5" aria-hidden="true"></i>
-                <span>成长</span>
-            </a>
-            {% if current_user and current_user.role == 'admin' %}
-            <a href="/admin" class="fab-item {% if active_page == 'admin' %}active{% endif %}" data-fab-link{% if active_page == 'admin' %} aria-current="page"{% endif %}>
-                <i data-lucide="settings" class="w-5 h-5" aria-hidden="true"></i>
-                <span>管理</span>
-            </a>
-            {% endif %}
-            <button type="button" onclick="toggleTheme()" class="fab-item" aria-label="切换主题">
-                <i data-lucide="sun" class="w-5 h-5 theme-icon-sun hidden" aria-hidden="true"></i>
-                <i data-lucide="moon" class="w-5 h-5 theme-icon-moon" aria-hidden="true"></i>
-                <span class="theme-label-sun hidden">亮色</span>
-                <span class="theme-label-moon">暗色</span>
-            </button>
-            {% if current_user %}
-            <button type="button" onclick="doLogout()" class="fab-item" aria-label="退出登录">
-                <i data-lucide="log-out" class="w-5 h-5" aria-hidden="true"></i>
-                <span>退出</span>
-            </button>
-            {% else %}
-            <a href="/login" class="fab-item" data-fab-link>
-                <i data-lucide="log-in" class="w-5 h-5" aria-hidden="true"></i>
-                <span>登录</span>
-            </a>
-            {% endif %}
-        </div>
+        <nav id="fab-menu" class="fab-menu fixed z-[20]" aria-label="移动端导航" aria-hidden="true">
+            <div class="fab-menu-group fab-menu-primary" role="group" aria-label="页面">
+                <a href="/" class="fab-item h {% if active_page == 'dashboard' %}active{% endif %}" data-fab-link{% if active_page == 'dashboard' %} aria-current="page"{% endif %}>
+                    <i data-lucide="layout-dashboard" class="w-5 h-5 nx" aria-hidden="true"></i>
+                    <span>总览</span>
+                </a>
+                <a href="/trends" class="fab-item h {% if active_page == 'trends' %}active{% endif %}" data-fab-link{% if active_page == 'trends' %} aria-current="page"{% endif %}>
+                    <i data-lucide="bar-chart-3" class="w-5 h-5 ny" aria-hidden="true"></i>
+                    <span>趋势</span>
+                </a>
+                <a href="/vaccine" class="fab-item h {% if active_page == 'vaccine' %}active{% endif %}" data-fab-link{% if active_page == 'vaccine' %} aria-current="page"{% endif %}>
+                    <i data-lucide="sprout" class="w-5 h-5 ny" aria-hidden="true"></i>
+                    <span>成长</span>
+                </a>
+                {% if current_user and current_user.role == 'admin' %}
+                <a href="/admin" class="fab-item h {% if active_page == 'admin' %}active{% endif %}" data-fab-link{% if active_page == 'admin' %} aria-current="page"{% endif %}>
+                    <i data-lucide="settings" class="w-5 h-5 spin" aria-hidden="true"></i>
+                    <span>管理</span>
+                </a>
+                {% endif %}
+            </div>
+            <div class="fab-menu-group fab-menu-utility" role="group" aria-label="外观与账户">
+                <button type="button" onclick="toggleTheme()" class="fab-item h" data-theme-toggle aria-label="主题：自动（跟随系统），点击切换" title="主题：自动（跟随系统），点击切换">
+                    <i data-lucide="sun-moon" class="w-5 h-5 spin theme-icon-auto" aria-hidden="true"></i>
+                    <i data-lucide="sun" class="w-5 h-5 spin theme-icon-light hidden" aria-hidden="true"></i>
+                    <i data-lucide="moon" class="w-5 h-5 spin theme-icon-dark hidden" aria-hidden="true"></i>
+                    <span class="theme-label-auto">自动</span>
+                    <span class="theme-label-light hidden">亮色</span>
+                    <span class="theme-label-dark hidden">暗色</span>
+                </button>
+                {% if current_user %}
+                <button type="button" onclick="doLogout()" class="fab-item fab-logout h" aria-label="退出登录">
+                    <i data-lucide="log-out" class="w-5 h-5 nx" aria-hidden="true"></i>
+                    <span>退出</span>
+                </button>
+                {% else %}
+                <a href="/login" class="fab-item fab-login h" data-fab-link>
+                    <i data-lucide="log-in" class="w-5 h-5 nx" aria-hidden="true"></i>
+                    <span>登录</span>
+                </a>
+                {% endif %}
+            </div>
+        </nav>
 
         <!-- 悬浮主按钮 -->
-        <button id="fab-btn" type="button" class="fab-main fixed bottom-5 right-4 z-[57] w-14 h-14 bg-accent text-base flex items-center justify-center shadow-lg" onclick="fabToggle()" aria-expanded="false" aria-controls="fab-menu" aria-label="打开导航">
+        <button id="fab-btn" type="button" class="fab-main fixed bottom-5 right-4 z-[20] flex items-center justify-center" onclick="fabToggle()" aria-expanded="false" aria-controls="fab-menu" aria-label="打开导航">
             <i data-lucide="menu" class="fab-icon fab-icon-menu w-6 h-6" aria-hidden="true"></i>
-            <i data-lucide="x" class="fab-icon fab-icon-close absolute w-6 h-6" style="transform: rotate(-90deg) scale(0); opacity: 0;" aria-hidden="true"></i>
+            <i data-lucide="x" class="fab-icon fab-icon-close absolute w-6 h-6" aria-hidden="true"></i>
         </button>
     </div>
 
@@ -173,35 +172,16 @@
     {% block scripts %}{% endblock %}
     <script>
         // ── 主题切换 ─────────────────────────────────────
+        // 默认跟随系统，点击后按 自动 → 亮色 → 暗色 循环。
         function toggleTheme() {
-            const html = document.documentElement;
-            const isLight = html.getAttribute('data-theme') === 'light';
-            if (isLight) {
-                html.removeAttribute('data-theme');
-                localStorage.setItem('theme', 'dark');
-                document.getElementById('theme-color-meta')?.setAttribute('content', '#0a0f1a');
-            } else {
-                html.setAttribute('data-theme', 'light');
-                localStorage.setItem('theme', 'light');
-                document.getElementById('theme-color-meta')?.setAttribute('content', '#f1f5f9');
-            }
+            window.ThemePreference?.cycle();
             window.ThemeControls?.close();
-            updateThemeIcons();
             // 关闭FAB
             if (typeof fabClose === 'function') fabClose();
         }
 
-        function updateThemeIcons() {
-            const isLight = document.documentElement.getAttribute('data-theme') === 'light';
-            document.querySelectorAll('.theme-icon-sun').forEach(el => el.classList.toggle('hidden', !isLight));
-            document.querySelectorAll('.theme-icon-moon').forEach(el => el.classList.toggle('hidden', isLight));
-            document.querySelectorAll('.theme-label-sun').forEach(el => el.classList.toggle('hidden', !isLight));
-            document.querySelectorAll('.theme-label-moon').forEach(el => el.classList.toggle('hidden', isLight));
-            document.getElementById('theme-color-meta')?.setAttribute('content', isLight ? '#f1f5f9' : '#0a0f1a');
-        }
-
         // 初始化图标状态
-        updateThemeIcons();
+        window.ThemePreference?.sync();
 
         // 登出
         async function doLogout() {
@@ -253,15 +233,9 @@
             const overlay = document.getElementById('fab-overlay');
             const menu = document.getElementById('fab-menu');
             const btn = document.getElementById('fab-btn');
-            const menuIcon = btn.querySelector('.fab-icon-menu');
-            const closeIcon = btn.querySelector('.fab-icon-close');
 
-            document.querySelectorAll('.fab-item').forEach(item => {
-                item.style.transform = '';
-                item.style.opacity = '';
-                item.style.pointerEvents = '';
-            });
             menu.classList.add('is-open');
+            btn.classList.add('is-open');
             menu.setAttribute('aria-hidden', 'false');
             btn.setAttribute('aria-expanded', 'true');
             btn.setAttribute('aria-label', '关闭导航');
@@ -269,10 +243,6 @@
             overlay.classList.remove('opacity-0', 'pointer-events-none');
             overlay.classList.add('opacity-100', 'pointer-events-auto');
 
-            menuIcon.style.transform = 'rotate(90deg) scale(0)';
-            menuIcon.style.opacity = '0';
-            closeIcon.style.transform = 'rotate(0deg) scale(1)';
-            closeIcon.style.opacity = '1';
             requestAnimationFrame(() => {
                 const firstItem = menu.querySelector('.fab-item:not(:disabled)');
                 firstItem?.focus({ preventScroll: true });
@@ -289,26 +259,16 @@
             const overlay = document.getElementById('fab-overlay');
             const menu = document.getElementById('fab-menu');
             const btn = document.getElementById('fab-btn');
-            const menuIcon = btn.querySelector('.fab-icon-menu');
-            const closeIcon = btn.querySelector('.fab-icon-close');
 
             menu.classList.remove('is-open');
+            btn.classList.remove('is-open');
             menu.setAttribute('aria-hidden', 'true');
             btn.setAttribute('aria-expanded', 'false');
             btn.setAttribute('aria-label', '打开导航');
-            document.querySelectorAll('.fab-item').forEach(item => {
-                item.style.transform = '';
-                item.style.opacity = '';
-                item.style.pointerEvents = '';
-            });
 
             overlay.classList.add('opacity-0', 'pointer-events-none');
             overlay.classList.remove('opacity-100', 'pointer-events-auto');
 
-            menuIcon.style.transform = 'rotate(0deg) scale(1)';
-            menuIcon.style.opacity = '1';
-            closeIcon.style.transform = 'rotate(-90deg) scale(0)';
-            closeIcon.style.opacity = '0';
             if (restoreFocus) btn.focus({ preventScroll: true });
         }
 

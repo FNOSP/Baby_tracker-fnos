@@ -202,6 +202,8 @@ grep -Fq '@media (prefers-reduced-transparency: reduce)' "${SOURCE_DIR}/static/c
 grep -Fq '@media (prefers-contrast: more)' "${SOURCE_DIR}/static/css/style.css"
 grep -q '/static/js/motion.js' "${SOURCE_DIR}/templates/base.html"
 grep -q '/static/js/motion.js' "${SOURCE_DIR}/static/sw.js"
+grep -q '/static/js/theme-preference.js' "${SOURCE_DIR}/templates/base.html"
+grep -q '/static/js/theme-preference.js' "${SOURCE_DIR}/static/sw.js"
 grep -q 'function loadMcpApiKey' "${SOURCE_DIR}/static/js/admin.js"
 grep -q 'function generateMcpApiKey' "${SOURCE_DIR}/static/js/admin.js"
 grep -q 'function toggleMcpService' "${SOURCE_DIR}/static/js/admin.js"
@@ -406,6 +408,9 @@ curl -fsS --unix-socket "${SMOKE_SOCKET}" -c "${SMOKE_DIR}/gateway.cookies" \
     -H 'X-Trim-Isadmin: true' \
     "http://localhost/app/baby-tracker/admin" -o "${SMOKE_DIR}/gateway-admin.html"
 [ "$(grep -c '<details class="admin-details">' "${SMOKE_DIR}/gateway-admin.html")" = "8" ]
+grep -Fq 'src="/app/baby-tracker/static/js/theme-preference.js?v=' "${SMOKE_DIR}/gateway-admin.html"
+curl -fsS --unix-socket "${SMOKE_SOCKET}" \
+    "http://localhost/app/baby-tracker/static/js/theme-preference.js" >/dev/null
 if grep -q '/app/baby-tracker/app/baby-tracker' "${SMOKE_DIR}/gateway-admin.html"; then
     printf '[test] ERROR: gateway-prefixed HTML was rewritten twice.\n' >&2
     exit 1

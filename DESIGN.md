@@ -154,6 +154,8 @@ The palette combines a cool operational neutral range with one high-signal accen
 
 **The Theme Parity Rule.** Every accent treatment must remain legible in both dark and light themes; changing a theme must not change the meaning or hierarchy of a component.
 
+**The System-First Theme Rule.** The color mode follows the operating system by default. The theme toggle cycles auto → light → dark, names the current mode in its accessible label, and uses the shared Lucide `sun-moon`, `sun`, and `moon` icons so the automatic mode matches the rest of the icon system.
+
 ## Typography
 
 **Display Font:** system UI sans-serif
@@ -233,13 +235,15 @@ Do not mix square controls with pill-shaped controls in the same group. A contro
 
 ### Navigation
 
-- **Desktop:** fixed 80px rail with 48px icon targets and a single soft-accent moving indicator behind the active route.
-- **Mobile:** floating action button opens labeled navigation items; active state uses a stronger accent treatment because labels and icons share the same surface.
+- **Desktop:** two floating glass modules aligned to the same 64px column at `left: 16px`: a vertically centered page-switch module (four Lucide icons, expanding to reveal labels on hover or focus) and a bottom utility module stacking theme, avatar, and logout controls. The rail footprint occupies an 80px left gutter and the page reserves the same 80px on the right so content gaps stay symmetric.
+- **Desktop selection:** a single theme-colored, liquid spring indicator follows the active route; the active icon and label use the accent color. The blob uses frontend-kit spring parameters (`520/34` leading edge, `240/24` trailing edge) and snaps immediately under reduced motion.
+- **Desktop icon motion:** small icons use the shared `nx` / `ny` / `spin` hover and focus-visible micro-motion classes from frontend-kit; motion is disabled when the user prefers reduced motion.
+- **Mobile:** the floating trigger uses the same glass surface, border, inset highlight, shadow, and accent treatment as desktop rail modules. It opens one grouped glass panel instead of separate pills: theme/account actions remain above the page links in the original top-to-bottom order (logout, theme, admin, growth, trends, dashboard), while the DOM and keyboard order still start from dashboard. The panel keeps the original 92px menu width rather than stretching to a desktop-style rail, uses a monotonic short slide/fade without scale or overshoot, is constrained by the dynamic viewport, and scrolls when landscape height is limited.
 - **Focus:** every navigation item retains the global high-contrast focus-visible ring.
 
 ### Sliding Selection Indicators
 
-This is the canonical interaction for growth tabs, the desktop side rail, schedule filters, calendar dates, trend time granularity, and the multi-baby switcher.
+This is the canonical interaction for growth tabs, schedule filters, calendar dates, trend time granularity, and the multi-baby switcher. The desktop side rail is the documented frontend-kit exception: it uses a two-spring liquid blob and theme-colored glow instead of the shared CSS transition.
 
 - **Timing source:** every selected-state indicator uses `var(--slider-duration)` and `var(--slider-ease)`, currently `220ms cubic-bezier(0.22, 1, 0.36, 1)`. Do not introduce component-specific durations or easing curves.
 - **Shadow source:** every selected-state indicator uses `var(--slider-shadow)` so lift and blur stay consistent.
@@ -247,7 +251,7 @@ This is the canonical interaction for growth tabs, the desktop side rail, schedu
 - **State sync:** update the active class and indicator in the same event frame so color and position never disagree.
 - **Initial placement:** position without animation on first render, after fonts become ready, and after viewport resize. CSS-variable indicators suppress transition until their initial index is applied.
 - **Visibility:** indicator opacity, when used, shares the same slider duration and easing.
-- **Fill hierarchy:** primary growth tabs, trend time granularity, and the multi-baby switcher use solid accent; desktop side navigation uses 10% soft accent; schedule filters and calendar dates use 15% soft accent.
+- **Fill hierarchy:** primary growth tabs, trend time granularity, and the multi-baby switcher use solid accent; schedule filters and calendar dates use 15% soft accent.
 - **Layer order:** indicator sits below the interactive content, uses `pointer-events: none`, and carries `aria-hidden="true"`.
 - **Empty state:** when a calendar month has no selected date, hide the calendar indicator rather than leaving a stale tile.
 - **Keyboard:** arrow, Enter, Space, and regular focus-visible behavior remain unchanged.
@@ -261,13 +265,13 @@ This is the canonical interaction for growth tabs, the desktop side rail, schedu
 
 **The Motion Tells the Truth Rule.** If state changes, position and color update together. Never animate a highlight toward an item that is not yet selected or leave an old highlight behind.
 
-**The No Decorative Trail Rule.** Sliding indicators have no blur trail, bounce, elastic overshoot, rotation, or staggered echoes.
+**The No Decorative Trail Rule.** Sliding indicators have no blur trail, bounce, elastic overshoot, rotation, or staggered echoes. The desktop rail's two-spring liquid blob is the sole documented exception: it may stretch and settle with spring physics but never leaves a decorative trail.
 
 ## Do's and Don'ts
 
 ### Do:
 
-- **Do** use the shared slider duration, easing, shadow, and soft-fill tokens for every selected-state indicator.
+- **Do** use the shared slider duration, easing, shadow, and soft-fill tokens for every selected-state indicator other than the documented desktop rail spring blob.
 - **Do** initialize indicators instantly and move them smoothly only after a real user or route change.
 - **Do** preserve the existing component's fill hierarchy and text contrast while sharing the same motion grammar.
 - **Do** provide a `prefers-reduced-motion: reduce` path that removes spatial movement.

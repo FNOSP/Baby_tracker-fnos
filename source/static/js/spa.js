@@ -256,12 +256,16 @@ const SpaRouter = {
     },
 
     _positionNavIndicator(animate = false) {
+        if (window.MotionFX?.moveDesktopNavIndicator) {
+            window.MotionFX.moveDesktopNavIndicator(animate);
+            return;
+        }
         const nav = document.getElementById('desktop-nav');
         const indicator = document.getElementById('desktop-nav-indicator');
         const active = nav?.querySelector('.nav-item.active');
         if (!nav || !indicator) return;
 
-        positionSliderIndicator({ indicator, container: nav, active, animate });
+        positionSliderIndicator({ indicator, container: indicator.offsetParent || nav, active, animate });
     },
 
     _updateNavActive(path, animate = false) {

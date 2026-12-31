@@ -173,6 +173,7 @@ validate_package() {
     fi
     [ -s "${SERVER_DIR}/templates/setup-password.html" ] || die "First-login password setup page is missing."
     [ -s "${SERVER_DIR}/static/js/motion.js" ] || die "Shared motion layer is missing."
+    [ -s "${SERVER_DIR}/static/js/theme-preference.js" ] || die "Theme preference controller is missing."
     [ -s "${SERVER_DIR}/static/vendor/tailwindcss.min.js" ] || die "Tailwind runtime is missing."
     [ -s "${SERVER_DIR}/static/vendor/lucide.min.js" ] || die "Lucide runtime is missing."
     [ -s "${SERVER_DIR}/static/vendor/chart.js-4.4.7.min.js" ] || die "Chart.js runtime is missing."
@@ -213,6 +214,8 @@ validate_package() {
     grep -Fq '@media (prefers-reduced-motion: reduce)' "${SERVER_DIR}/static/css/style.css" || die "Reduced-motion styling is missing."
     grep -q '/static/js/motion.js' "${SERVER_DIR}/templates/base.html" || die "Shared motion layer is not loaded."
     grep -q '/static/js/motion.js' "${SERVER_DIR}/static/sw.js" || die "Shared motion layer is not cached by the PWA."
+    grep -q '/static/js/theme-preference.js' "${SERVER_DIR}/templates/base.html" || die "Theme preference controller is not loaded."
+    grep -q '/static/js/theme-preference.js' "${SERVER_DIR}/static/sw.js" || die "Theme preference controller is not cached by the PWA."
     if grep -q 'data-admin-collapse\|admin-collapse-panel\|toggleAdminCollapse' "${SERVER_DIR}/templates/admin.html" "${SERVER_DIR}/static/css/style.css" "${SERVER_DIR}/static/js/admin.js"; then
         die "Legacy JavaScript-dependent admin collapse code is still packaged."
     fi

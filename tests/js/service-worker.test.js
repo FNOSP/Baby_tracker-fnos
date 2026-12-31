@@ -27,6 +27,9 @@ function loadWorker({ fetchImpl = () => Promise.reject(new TypeError('offline'))
             'baby-tracker-v48',
             'baby-tracker-v49',
             'baby-tracker-v50',
+            'baby-tracker-v51',
+            'baby-tracker-v52',
+            'baby-tracker-v53',
             'unrelated-app-v12',
         ],
         delete: async key => {
@@ -80,5 +83,16 @@ test('activation only removes old Baby Tracker caches', async () => {
     });
 
     await activationPromise;
-    assert.deepEqual(deletedCaches, ['baby-tracker-v48', 'baby-tracker-v49']);
+    assert.deepEqual(deletedCaches, [
+        'baby-tracker-v48',
+        'baby-tracker-v49',
+        'baby-tracker-v50',
+        'baby-tracker-v51',
+        'baby-tracker-v52',
+        'baby-tracker-v53',
+    ]);
+});
+
+test('precaches the theme preference controller', () => {
+    assert.match(source, /appUrl\('\/static\/js\/theme-preference\.js'\)/);
 });
