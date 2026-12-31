@@ -70,6 +70,47 @@ func TestAutoSignInGatewaySynchronizesAdminRole(t *testing.T) {
 	}
 }
 
+func TestAutoSignInGatewayPreservesLockedAdminRole(t *testing.T) {
+	application := newTestApp(t)
+	identity := &gatewayIdentity{
+		UserID:   "1000",
+		Username: "fnos-admin",
+		Admin:    true,
+	}
+	user, err := application.autoSignInGateway(t.Context(), identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := application.db.ExecContext(t.Context(),
+		"UPDATE users SET gateway_role_locked = 1 WHERE id = ?", userID(user)); err != nil {
+		t.Fatal(err)
+	}
+
+	identity.Admin = false
+	locked, err := application.autoSignInGateway(t.Context(), identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := stringValue(locked["role"]); got != "admin" {
+		t.Fatalf("locked gateway role = %q, want admin", got)
+	}
+	if got := stringValue(locked["status"]); got != "approved" {
+		t.Fatalf("locked gateway status = %q, want approved", got)
+	}
+
+	if _, err := application.db.ExecContext(t.Context(),
+		"UPDATE users SET gateway_role_locked = 0 WHERE id = ?", userID(user)); err != nil {
+		t.Fatal(err)
+	}
+	unlocked, err := application.autoSignInGateway(t.Context(), identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := stringValue(unlocked["role"]); got != "user" {
+		t.Fatalf("unlocked gateway role = %q, want user", got)
+	}
+}
+
 func TestAutoSignInGatewayCreatesPrimaryAdminAndKeepsOtherAdmins(t *testing.T) {
 	application := newTestApp(t)
 	if _, err := application.db.ExecContext(t.Context(), "DELETE FROM users"); err != nil {

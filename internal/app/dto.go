@@ -58,16 +58,17 @@ func (b *flexibleBool) UnmarshalJSON(data []byte) error {
 }
 
 type userDTO struct {
-	ID             int64  `json:"id"`
-	Username       string `json:"username"`
-	Nickname       string `json:"nickname"`
-	Role           string `json:"role"`
-	Status         string `json:"status"`
-	IsPrimaryAdmin bool   `json:"is_primary_admin"`
-	ElderMode      bool   `json:"elder_mode"`
-	ElderUIScale   int64  `json:"elder_ui_scale"`
-	ElderTextScale int64  `json:"elder_text_scale"`
-	CreatedAt      string `json:"created_at"`
+	ID                int64  `json:"id"`
+	Username          string `json:"username"`
+	Nickname          string `json:"nickname"`
+	Role              string `json:"role"`
+	Status            string `json:"status"`
+	IsPrimaryAdmin    bool   `json:"is_primary_admin"`
+	GatewayRoleLocked bool   `json:"gateway_role_locked"`
+	ElderMode         bool   `json:"elder_mode"`
+	ElderUIScale      int64  `json:"elder_ui_scale"`
+	ElderTextScale    int64  `json:"elder_text_scale"`
+	CreatedAt         string `json:"created_at"`
 }
 
 type babyDTO struct {
@@ -446,16 +447,17 @@ func apiUserDTOFromMap(user map[string]any) userDTO {
 		return userDTO{}
 	}
 	return userDTO{
-		ID:             userID(user),
-		Username:       stringValue(user["username"]),
-		Nickname:       stringValue(user["nickname"]),
-		Role:           stringValue(user["role"]),
-		Status:         stringValue(user["status"]),
-		IsPrimaryAdmin: intValue(user["is_primary_admin"]) == 1,
-		ElderMode:      intValue(user["elder_mode"]) == 1,
-		ElderUIScale:   elderUIScaleFromMap(user),
-		ElderTextScale: elderTextScaleFromMap(user),
-		CreatedAt:      stringValue(user["created_at"]),
+		ID:                userID(user),
+		Username:          stringValue(user["username"]),
+		Nickname:          stringValue(user["nickname"]),
+		Role:              stringValue(user["role"]),
+		Status:            stringValue(user["status"]),
+		IsPrimaryAdmin:    intValue(user["is_primary_admin"]) == 1,
+		GatewayRoleLocked: intValue(user["gateway_role_locked"]) == 1,
+		ElderMode:         intValue(user["elder_mode"]) == 1,
+		ElderUIScale:      elderUIScaleFromMap(user),
+		ElderTextScale:    elderTextScaleFromMap(user),
+		CreatedAt:         stringValue(user["created_at"]),
 	}
 }
 
@@ -478,7 +480,8 @@ func (a *App) userDTOByID(ctx context.Context, id int64) (userDTO, error) {
 func (a *App) userByUsername(ctx context.Context, username string) (map[string]any, error) {
 	return a.queryOne(ctx,
 		`SELECT id, username, password_hash, nickname, role, status, session_version,
-		        is_primary_admin, elder_mode, elder_ui_scale, elder_text_scale, created_at
+		        is_primary_admin, gateway_role_locked, elder_mode, elder_ui_scale,
+		        elder_text_scale, created_at
 		 FROM users WHERE username = ?`, username)
 }
 

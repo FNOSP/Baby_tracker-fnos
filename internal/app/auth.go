@@ -228,7 +228,8 @@ func (a *App) loadUser(ctx context.Context, id int64) (map[string]any, error) {
 	}
 	return a.queryOne(ctx, `
 		SELECT id, username, password_hash, nickname, role, status, session_version,
-		       is_primary_admin, elder_mode, elder_ui_scale, elder_text_scale, created_at
+		       is_primary_admin, gateway_role_locked, elder_mode, elder_ui_scale,
+		       elder_text_scale, created_at
 		FROM users WHERE id = ?`, id)
 }
 
@@ -331,7 +332,11 @@ func (a *App) autoSignInGateway(ctx context.Context, identity *gatewayIdentity) 
 		}
 	} else {
 		id = userID(user)
-		if _, err := a.db.ExecContext(ctx, "UPDATE users SET role = ?, status = 'approved' WHERE id = ?", role, id); err != nil {
+		if _, err := a.db.ExecContext(ctx, `
+			UPDATE users
+			SET role = CASE WHEN gateway_role_locked = 1 THEN role ELSE ? END,
+			    status = 'approved'
+			WHERE id = ?`, role, id); err != nil {
 			return nil, fmt.Errorf("update gateway user: %w", err)
 		}
 	}

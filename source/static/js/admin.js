@@ -35,6 +35,7 @@ let _adminEventsInit = false;
 let _cachedUsers = [];
 let _elderDraftUserId = null;
 let _elderDraftEnabled = false;
+let _rolePromotionUserId = null;
 
 const ELDER_PRESETS = {
     gentle: { ui: 110, text: 125, label: '轻量' },
@@ -78,6 +79,8 @@ function initAdmin() {
             if (elderModeBtn) showElderModeModal(Number(elderModeBtn.dataset.elderUser));
             const roleBtn = e.target.closest('[data-change-role]');
             if (roleBtn) changeUserRole(Number(roleBtn.dataset.userId), roleBtn.dataset.changeRole);
+            const roleLockBtn = e.target.closest('[data-role-lock]');
+            if (roleLockBtn) changeGatewayRoleLock(Number(roleLockBtn.dataset.userId), roleLockBtn.dataset.roleLock === 'true');
             const backupBeforeFullBtn = e.target.closest('[data-backup-before-full]');
             if (backupBeforeFullBtn) backupExport();
             const babyEditBtn = e.target.closest('[data-edit-baby]');
@@ -166,6 +169,9 @@ function renderUsers(users) {
         const roleBadge = u.is_primary_admin
             ? '<span class="user-role-badge is-primary">主管理员</span>'
             : (u.role === 'admin' ? '<span class="user-role-badge">管理员</span>' : '');
+        const roleLockBadge = u.role === 'admin' && u.gateway_role_locked
+            ? '<span class="user-role-badge is-locked" title="管理员身份不随飞牛角色变化">身份已锁定</span>'
+            : '';
         const elderBadge = u.elder_mode
             ? `<span class="user-elder-badge" title="界面 ${Number(u.elder_ui_scale) || 100}%，文字 ${Number(u.elder_text_scale) || 100}%">长辈模式 · ${esc(elderPresetLabel(u))}</span>`
             : '';
@@ -203,6 +209,16 @@ function renderUsers(users) {
                     </button>`;
             }
         }
+        if (isPrimaryAdmin && u.role === 'admin') {
+            const locked = Boolean(u.gateway_role_locked);
+            actions += `
+                <button type="button" class="btn-secondary user-action user-action-feature text-xs${locked ? '' : ' text-accent'}"
+                        data-role-lock="${locked ? 'false' : 'true'}" data-user-id="${u.id}"
+                        aria-label="${locked ? '解除' : '锁定'}${esc(displayName)}的管理员身份">
+                    <i data-lucide="${locked ? 'lock-open' : 'lock'}" aria-hidden="true"></i>
+                    <span>${locked ? '解除锁定' : '锁定身份'}</span>
+                </button>`;
+        }
         actions += `<button type="button" class="btn-secondary user-action text-xs" data-rename-user="${u.id}" data-rename-name="${esc(u.username)}">改名</button>`;
         const canResetPassword = isPrimaryAdmin || u.role !== 'admin' || Number(u.id) === currentUserId;
         if (canResetPassword) {
@@ -222,6 +238,7 @@ function renderUsers(users) {
                     <div class="user-badges">
                         <span class="text-sm text-text-primary user-display-name">${esc(displayName)}</span>
                         ${roleBadge}
+                        ${roleLockBadge}
                         <span class="text-xs px-1.5 py-0.5 rounded border flex-shrink-0 ${sc}">${sl}</span>
                         ${elderBadge}
                     </div>
@@ -243,17 +260,18 @@ function elderPresetLabel(user) {
 }
 
 async function changeUserRole(userId, role) {
+    if (role === 'admin') {
+        openRolePromotionModal(userId);
+        return;
+    }
     const user = _cachedUsers.find(item => Number(item.id) === Number(userId));
     if (!user) return;
     const displayName = user.nickname || user.username || '该成员';
-    const promoting = role === 'admin';
     const confirmed = await showConfirm(
-        promoting
-            ? `确定将“${displayName}”提升为管理员？提升后可进入管理页并使用管理功能。`
-            : `确定取消“${displayName}”的管理员权限？`,
+        `确定取消“${displayName}”的管理员权限？`,
         {
-            confirmText: promoting ? '提升为管理员' : '取消管理员',
-            danger: !promoting,
+            confirmText: '取消管理员',
+            danger: true,
         },
     );
     if (!confirmed) return;
@@ -262,10 +280,84 @@ async function changeUserRole(userId, role) {
             method: 'PATCH',
             body: JSON.stringify({ role }),
         });
-        showToast(promoting ? '已提升为管理员' : '已取消管理员权限');
+        showToast('已取消管理员权限');
         loadUsers();
     } catch (error) {
         showToast(error.message || '修改管理员权限失败', 'error');
+    }
+}
+
+function openRolePromotionModal(userId) {
+    const user = _cachedUsers.find(item => Number(item.id) === Number(userId));
+    if (!user) return;
+    _rolePromotionUserId = Number(userId);
+    const displayName = user.nickname || user.username || '该成员';
+    const description = document.getElementById('role-promotion-description');
+    const lockInput = document.getElementById('role-promotion-lock');
+    if (description) {
+        description.textContent = `将“${displayName}”提升为管理员后，可进入管理页并使用管理功能。`;
+    }
+    if (lockInput) lockInput.checked = false;
+    openAppModal(document.getElementById('role-promotion-modal'), {
+        focusSelector: '#role-promotion-cancel',
+        onDismiss: () => closeRolePromotionModal(),
+    });
+}
+
+function closeRolePromotionModal() {
+    const modal = document.getElementById('role-promotion-modal');
+    if (modal) closeAppModal(modal);
+    _rolePromotionUserId = null;
+}
+
+async function confirmRolePromotion() {
+    if (!_rolePromotionUserId) return;
+    const userId = _rolePromotionUserId;
+    const lockInput = document.getElementById('role-promotion-lock');
+    const gatewayRoleLocked = Boolean(lockInput?.checked);
+    const confirmButton = document.getElementById('role-promotion-confirm');
+    if (confirmButton) confirmButton.disabled = true;
+    try {
+        await api(`/api/users/${userId}`, {
+            method: 'PATCH',
+            body: JSON.stringify({
+                role: 'admin',
+                gateway_role_locked: gatewayRoleLocked,
+            }),
+        });
+        closeRolePromotionModal();
+        showToast(gatewayRoleLocked ? '已提升为管理员并锁定身份' : '已提升为管理员');
+        loadUsers();
+    } catch (error) {
+        showToast(error.message || '提升管理员失败', 'error');
+    } finally {
+        if (confirmButton) confirmButton.disabled = false;
+    }
+}
+
+async function changeGatewayRoleLock(userId, locked) {
+    const user = _cachedUsers.find(item => Number(item.id) === Number(userId));
+    if (!user) return;
+    const displayName = user.nickname || user.username || '该成员';
+    const confirmed = await showConfirm(
+        locked
+            ? `锁定“${displayName}”的管理员身份？锁定后，飞牛将该成员改为普通用户时，Baby Tracker 仍保留其管理员权限。`
+            : `解除“${displayName}”的管理员身份锁定？解除后，下次通过飞牛网关访问时将重新按飞牛角色同步。`,
+        {
+            confirmText: locked ? '锁定身份' : '解除锁定',
+            danger: locked,
+        },
+    );
+    if (!confirmed) return;
+    try {
+        await api(`/api/users/${userId}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ gateway_role_locked: locked }),
+        });
+        showToast(locked ? '管理员身份已锁定' : '已解除管理员身份锁定');
+        loadUsers();
+    } catch (error) {
+        showToast(error.message || '修改身份锁定失败', 'error');
     }
 }
 

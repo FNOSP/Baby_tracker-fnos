@@ -231,6 +231,104 @@ func TestPrimaryAdminCanPromoteAndDemoteRegularAdmin(t *testing.T) {
 	assertAPIError(t, usersAfterDemotion, http.StatusForbidden, "FORBIDDEN")
 }
 
+func TestPrimaryAdminCanLockAndUnlockPromotedGatewayRole(t *testing.T) {
+	t.Parallel()
+	application := newTestApp(t)
+	primaryCookie := loginAsAdmin(t, application)
+	loginAsApprovedUser(t, application, "locked-admin")
+	target, err := application.queryOne(t.Context(),
+		"SELECT id FROM users WHERE username = 'locked-admin'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/users/" + strconv.FormatInt(userID(target), 10)
+
+	promote := performJSONRequest(t, application, primaryCookie, http.MethodPatch, path,
+		`{"role":"admin","gateway_role_locked":true}`)
+	if promote.Code != http.StatusOK {
+		t.Fatalf("locked promote status = %d, body = %s", promote.Code, promote.Body.String())
+	}
+	var role string
+	var roleLocked int
+	if err := application.db.QueryRowContext(t.Context(),
+		"SELECT role, gateway_role_locked FROM users WHERE id = ?", userID(target)).
+		Scan(&role, &roleLocked); err != nil {
+		t.Fatal(err)
+	}
+	if role != "admin" || roleLocked != 1 {
+		t.Fatalf("locked promoted state = role:%q lock:%d, want admin and 1", role, roleLocked)
+	}
+
+	unlock := performJSONRequest(t, application, primaryCookie, http.MethodPatch, path,
+		`{"gateway_role_locked":false}`)
+	if unlock.Code != http.StatusOK {
+		t.Fatalf("unlock status = %d, body = %s", unlock.Code, unlock.Body.String())
+	}
+	if err := application.db.QueryRowContext(t.Context(),
+		"SELECT gateway_role_locked FROM users WHERE id = ?", userID(target)).
+		Scan(&roleLocked); err != nil {
+		t.Fatal(err)
+	}
+	if roleLocked != 0 {
+		t.Fatalf("unlocked gateway role = %d, want 0", roleLocked)
+	}
+
+	lockAgain := performJSONRequest(t, application, primaryCookie, http.MethodPatch, path,
+		`{"gateway_role_locked":true}`)
+	if lockAgain.Code != http.StatusOK {
+		t.Fatalf("lock again status = %d, body = %s", lockAgain.Code, lockAgain.Body.String())
+	}
+	demote := performJSONRequest(t, application, primaryCookie, http.MethodPatch, path,
+		`{"role":"user"}`)
+	if demote.Code != http.StatusOK {
+		t.Fatalf("demote locked admin status = %d, body = %s", demote.Code, demote.Body.String())
+	}
+	if err := application.db.QueryRowContext(t.Context(),
+		"SELECT role, gateway_role_locked FROM users WHERE id = ?", userID(target)).
+		Scan(&role, &roleLocked); err != nil {
+		t.Fatal(err)
+	}
+	if role != "user" || roleLocked != 0 {
+		t.Fatalf("demoted state = role:%q lock:%d, want user and 0", role, roleLocked)
+	}
+}
+
+func TestRegularAdminCannotChangeGatewayRoleLock(t *testing.T) {
+	t.Parallel()
+	application := newTestApp(t)
+	primaryCookie := loginAsAdmin(t, application)
+	regularCookie := loginAsApprovedUser(t, application, "regular-admin")
+	loginAsApprovedUser(t, application, "locked-target")
+	regular, err := application.queryOne(t.Context(),
+		"SELECT id FROM users WHERE username = 'regular-admin'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := application.queryOne(t.Context(),
+		"SELECT id FROM users WHERE username = 'locked-target'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	promoteRegular := performJSONRequest(t, application, primaryCookie, http.MethodPatch,
+		"/api/users/"+strconv.FormatInt(userID(regular), 10), `{"role":"admin"}`)
+	if promoteRegular.Code != http.StatusOK {
+		t.Fatalf("promote regular admin status = %d, body = %s",
+			promoteRegular.Code, promoteRegular.Body.String())
+	}
+	promoteTarget := performJSONRequest(t, application, primaryCookie, http.MethodPatch,
+		"/api/users/"+strconv.FormatInt(userID(target), 10),
+		`{"role":"admin","gateway_role_locked":true}`)
+	if promoteTarget.Code != http.StatusOK {
+		t.Fatalf("promote target status = %d, body = %s",
+			promoteTarget.Code, promoteTarget.Body.String())
+	}
+
+	unlock := performJSONRequest(t, application, regularCookie, http.MethodPatch,
+		"/api/users/"+strconv.FormatInt(userID(target), 10),
+		`{"gateway_role_locked":false}`)
+	assertAPIError(t, unlock, http.StatusForbidden, "FORBIDDEN")
+}
+
 func TestRegularAdminCannotChangeMemberRoles(t *testing.T) {
 	t.Parallel()
 	application := newTestApp(t)

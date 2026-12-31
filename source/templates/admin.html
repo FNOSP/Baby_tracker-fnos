@@ -594,6 +594,25 @@
     </div>
 </div>
 
+<!-- 提升管理员弹窗 -->
+<div id="role-promotion-modal" class="app-modal hidden items-center justify-center" role="dialog" aria-modal="true" aria-labelledby="role-promotion-title" aria-describedby="role-promotion-description">
+    <div class="app-modal-panel">
+        <h3 id="role-promotion-title" class="app-modal-title mb-3">提升为管理员</h3>
+        <p id="role-promotion-description" class="text-sm text-text-secondary mb-4"></p>
+        <label class="identity-lock-option" for="role-promotion-lock">
+            <input type="checkbox" id="role-promotion-lock" class="w-4 h-4 rounded border-border bg-surface accent-teal-500">
+            <span>
+                <span class="text-sm text-text-secondary">锁定管理员身份</span>
+                <span class="text-[11px] text-text-muted">开启后，飞牛后续将该成员改为普通用户时，Baby Tracker 仍保留其管理员身份。之后可随时解除锁定。</span>
+            </span>
+        </label>
+        <div class="modal-actions">
+            <button type="button" id="role-promotion-cancel" class="btn-secondary text-sm" onclick="closeRolePromotionModal()">取消</button>
+            <button type="button" id="role-promotion-confirm" class="btn-primary text-sm" onclick="confirmRolePromotion()">提升为管理员</button>
+        </div>
+    </div>
+</div>
+
 <!-- 长辈模式配置弹窗 -->
 <div id="elder-mode-modal" class="app-modal hidden items-center justify-center" role="dialog" aria-modal="true" aria-labelledby="elder-mode-modal-title" aria-describedby="elder-mode-modal-description">
     <div class="app-modal-panel elder-mode-modal-panel">

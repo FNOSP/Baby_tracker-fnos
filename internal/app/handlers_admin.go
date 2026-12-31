@@ -252,8 +252,9 @@ func (a *App) getUsers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := a.db.QueryContext(r.Context(), `
-		SELECT id, username, nickname, role, status, is_primary_admin, elder_mode,
-		       elder_ui_scale, elder_text_scale, created_at
+		SELECT id, username, nickname, role, status, is_primary_admin,
+		       gateway_role_locked, elder_mode, elder_ui_scale, elder_text_scale,
+		       created_at
 		FROM users ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
 		pageSize, pageOffset(page, pageSize))
 	if err != nil {
@@ -264,16 +265,17 @@ func (a *App) getUsers(w http.ResponseWriter, r *http.Request) {
 	users := make([]userDTO, 0)
 	for rows.Next() {
 		var user userDTO
-		var isPrimaryAdmin, elderMode int64
+		var isPrimaryAdmin, gatewayRoleLocked, elderMode int64
 		if err := rows.Scan(
 			&user.ID, &user.Username, &user.Nickname, &user.Role, &user.Status,
-			&isPrimaryAdmin, &elderMode, &user.ElderUIScale, &user.ElderTextScale,
-			&user.CreatedAt,
+			&isPrimaryAdmin, &gatewayRoleLocked, &elderMode, &user.ElderUIScale,
+			&user.ElderTextScale, &user.CreatedAt,
 		); err != nil {
 			writeError(w, http.StatusInternalServerError, "加载用户失败")
 			return
 		}
 		user.IsPrimaryAdmin = isPrimaryAdmin == 1
+		user.GatewayRoleLocked = gatewayRoleLocked == 1
 		user.ElderMode = elderMode == 1
 		users = append(users, user)
 	}
@@ -395,7 +397,7 @@ func (a *App) patchUserByID(w http.ResponseWriter, r *http.Request, id int64, in
 	}
 	target, err := a.queryOne(r.Context(), `
 		SELECT id, username, role, status, session_version, is_primary_admin,
-		       elder_mode, elder_ui_scale, elder_text_scale
+		       gateway_role_locked, elder_mode, elder_ui_scale, elder_text_scale
 		FROM users WHERE id = ?`, id)
 	if isNoRows(err) {
 		writeError(w, http.StatusNotFound, "用户不存在")
@@ -406,7 +408,7 @@ func (a *App) patchUserByID(w http.ResponseWriter, r *http.Request, id int64, in
 		return
 	}
 	if !input.Status.Set && !input.Username.Set && !input.Password.Set &&
-		!input.Role.Set && !input.ElderMode.Set &&
+		!input.Role.Set && !input.GatewayRoleLocked.Set && !input.ElderMode.Set &&
 		!input.ElderUIScale.Set && !input.ElderTextScale.Set {
 		writeValidationError(w, "至少提交一个用户字段", nil)
 		return
@@ -417,9 +419,9 @@ func (a *App) patchUserByID(w http.ResponseWriter, r *http.Request, id int64, in
 		return
 	}
 
-	updates := make([]string, 0, 8)
-	args := make([]any, 0, 9)
-	logParts := make([]string, 0, 5)
+	updates := make([]string, 0, 10)
+	args := make([]any, 0, 11)
+	logParts := make([]string, 0, 6)
 	passwordChanged := false
 	finalStatus := stringValue(target["status"])
 	if input.Status.Set {
@@ -435,6 +437,7 @@ func (a *App) patchUserByID(w http.ResponseWriter, r *http.Request, id int64, in
 		finalStatus = status
 	}
 	finalRole := stringValue(target["role"])
+	gatewayRoleLocked := intValue(target["gateway_role_locked"]) == 1
 	if input.Role.Set {
 		if !isPrimaryAdmin(actor) {
 			writeError(w, http.StatusForbidden, "仅主管理员可调整管理员权限")
@@ -455,6 +458,25 @@ func (a *App) patchUserByID(w http.ResponseWriter, r *http.Request, id int64, in
 		}
 		finalRole = role
 	}
+	if input.GatewayRoleLocked.Set {
+		if !isPrimaryAdmin(actor) {
+			writeError(w, http.StatusForbidden, "仅主管理员可调整管理员身份锁定")
+			return
+		}
+		if input.GatewayRoleLocked.Value == nil {
+			writeValidationError(w, "gateway_role_locked 不能为 null", nil)
+			return
+		}
+		gatewayRoleLocked = *input.GatewayRoleLocked.Value
+		if gatewayRoleLocked && finalRole != "admin" {
+			writeValidationError(w, "只有管理员可以锁定身份", nil)
+			return
+		}
+	}
+	previousGatewayRoleLocked := intValue(target["gateway_role_locked"]) == 1
+	if finalRole != "admin" {
+		gatewayRoleLocked = false
+	}
 	if finalRole == "admin" && finalStatus != "approved" {
 		writeError(w, http.StatusConflict, "管理员账号必须保持已批准状态")
 		return
@@ -471,6 +493,18 @@ func (a *App) patchUserByID(w http.ResponseWriter, r *http.Request, id int64, in
 			logParts = append(logParts, "提升为管理员")
 		} else {
 			logParts = append(logParts, "取消管理员")
+		}
+	}
+	gatewayRoleLockChanged := gatewayRoleLocked != previousGatewayRoleLocked
+	if input.GatewayRoleLocked.Set || gatewayRoleLockChanged {
+		updates = append(updates, "gateway_role_locked = ?")
+		args = append(args, gatewayRoleLocked)
+		if gatewayRoleLockChanged {
+			if gatewayRoleLocked {
+				logParts = append(logParts, "锁定管理员身份")
+			} else {
+				logParts = append(logParts, "解除管理员身份锁定")
+			}
 		}
 	}
 	if input.Username.Set {
@@ -544,11 +578,12 @@ func (a *App) patchUserByID(w http.ResponseWriter, r *http.Request, id int64, in
 	}
 	args = append(args, id)
 	query := "UPDATE users SET " + strings.Join(updates, ", ") +
-		" WHERE id = ? RETURNING session_version, role, elder_mode, elder_ui_scale, elder_text_scale"
-	var sessionVersion, elderMode, storedUIScale, storedTextScale int64
+		" WHERE id = ? RETURNING session_version, role, gateway_role_locked, elder_mode, elder_ui_scale, elder_text_scale"
+	var sessionVersion, storedGatewayRoleLocked, elderMode, storedUIScale, storedTextScale int64
 	var updatedRole string
 	if err := a.db.QueryRowContext(r.Context(), query, args...).Scan(
-		&sessionVersion, &updatedRole, &elderMode, &storedUIScale, &storedTextScale,
+		&sessionVersion, &updatedRole, &storedGatewayRoleLocked, &elderMode,
+		&storedUIScale, &storedTextScale,
 	); err != nil {
 		if isUniqueConstraintError(err) {
 			writeErrorCode(w, http.StatusConflict, "USERNAME_ALREADY_EXISTS", "用户名已存在", nil)
@@ -571,12 +606,13 @@ func (a *App) patchUserByID(w http.ResponseWriter, r *http.Request, id int64, in
 		updatedUsername = strings.TrimSpace(*input.Username.Value)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"message":          "用户已更新",
-		"username":         updatedUsername,
-		"role":             updatedRole,
-		"elder_mode":       elderMode == 1,
-		"elder_ui_scale":   storedUIScale,
-		"elder_text_scale": storedTextScale,
+		"message":             "用户已更新",
+		"username":            updatedUsername,
+		"role":                updatedRole,
+		"gateway_role_locked": storedGatewayRoleLocked == 1,
+		"elder_mode":          elderMode == 1,
+		"elder_ui_scale":      storedUIScale,
+		"elder_text_scale":    storedTextScale,
 	})
 }
 

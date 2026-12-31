@@ -31,13 +31,13 @@ type backupPayload struct {
 	Tables     map[string]backupTable `json:"tables"`
 }
 
-const currentBackupVersion = 6
+const currentBackupVersion = 7
 
 var backupColumns = map[string][]string{
 	"babies":                    {"id", "name", "gender", "birth_date", "weight", "is_premature", "color", "created_at"},
 	"records":                   {"id", "baby_id", "sync_group_id", "user_id", "type", "sub_type", "amount", "duration", "color", "consistency", "temperature", "note", "timestamp", "food_unit", "created_at"},
 	"settings":                  {"id", "key", "value", "updated_at"},
-	"users":                     {"id", "username", "password_hash", "nickname", "role", "status", "session_version", "is_primary_admin", "elder_mode", "elder_ui_scale", "elder_text_scale", "created_at"},
+	"users":                     {"id", "username", "password_hash", "nickname", "role", "status", "session_version", "is_primary_admin", "gateway_role_locked", "elder_mode", "elder_ui_scale", "elder_text_scale", "created_at"},
 	"quick_buttons":             {"id", "type", "sub_type", "label", "amount", "sort_order", "is_active", "food_unit", "created_at"},
 	"weight_logs":               {"id", "baby_id", "weight", "height", "recorded_date", "note", "created_at"},
 	"vaccine_records":           {"id", "baby_id", "sync_group_id", "vaccine_name", "dose_index", "vaccinated_date", "note", "created_at"},
@@ -414,6 +414,16 @@ func validateRestoredDatabase(ctx context.Context, tx *sql.Tx) error {
 	}
 	if approvedAdminCount == 0 {
 		return backupConsistencyError{message: "备份至少需要保留一个已批准的管理员"}
+	}
+	var invalidRoleLocks int64
+	if err := tx.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM users
+		WHERE gateway_role_locked NOT IN (0, 1)
+		   OR (role != 'admin' AND gateway_role_locked = 1)`).Scan(&invalidRoleLocks); err != nil {
+		return fmt.Errorf("validate restored administrator role locks: %w", err)
+	}
+	if invalidRoleLocks > 0 {
+		return backupConsistencyError{message: "备份中的管理员身份锁定状态无效"}
 	}
 
 	referenceChecks := []struct {

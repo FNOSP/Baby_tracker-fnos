@@ -196,13 +196,14 @@ type authPreferencesInput struct {
 }
 
 type userPatchInput struct {
-	Status         Optional[string]       `json:"status"`
-	Username       Optional[string]       `json:"username"`
-	Password       Optional[string]       `json:"password"`
-	Role           Optional[string]       `json:"role"`
-	ElderMode      Optional[flexibleBool] `json:"elder_mode"`
-	ElderUIScale   Optional[int64]        `json:"elder_ui_scale"`
-	ElderTextScale Optional[int64]        `json:"elder_text_scale"`
+	Status            Optional[string]       `json:"status"`
+	Username          Optional[string]       `json:"username"`
+	Password          Optional[string]       `json:"password"`
+	Role              Optional[string]       `json:"role"`
+	GatewayRoleLocked Optional[bool]         `json:"gateway_role_locked"`
+	ElderMode         Optional[flexibleBool] `json:"elder_mode"`
+	ElderUIScale      Optional[int64]        `json:"elder_ui_scale"`
+	ElderTextScale    Optional[int64]        `json:"elder_text_scale"`
 }
 
 func validateRecordState(typ, subType string, amount *float64, duration *int64, temperature *float64) error {

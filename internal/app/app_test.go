@@ -128,15 +128,14 @@ func TestExportAndBackupWorkDirectlyAndThroughGateway(t *testing.T) {
 	if version := intValue(backup.Version); version != currentBackupVersion {
 		t.Fatalf("backup version = %d, want %d", version, currentBackupVersion)
 	}
-	var hasSessionVersion bool
+	foundUserBackupColumns := map[string]bool{}
 	for _, column := range backup.Tables["users"].Columns {
-		if column == "session_version" {
-			hasSessionVersion = true
-			break
-		}
+		foundUserBackupColumns[column] = true
 	}
-	if !hasSessionVersion {
-		t.Fatal("backup users table is missing session_version")
+	for _, column := range []string{"session_version", "gateway_role_locked"} {
+		if !foundUserBackupColumns[column] {
+			t.Fatalf("backup users table is missing %s", column)
+		}
 	}
 
 	gatewayRequest := httptest.NewRequest(http.MethodGet, defaultGatewayPrefix+"/api/backup/export", nil)

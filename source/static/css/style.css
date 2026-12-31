@@ -6500,6 +6500,12 @@ input[type="time"].input-field::-webkit-calendar-picker-indicator {
     background: var(--c-accent);
 }
 
+.user-role-badge.is-locked {
+    color: var(--c-warning);
+    border-color: color-mix(in srgb, var(--c-warning) 34%, transparent);
+    background: color-mix(in srgb, var(--c-warning) 10%, transparent);
+}
+
 .user-elder-badge {
     color: var(--c-info);
     border-color: color-mix(in srgb, var(--c-info) 34%, transparent);
@@ -6515,6 +6521,29 @@ input[type="time"].input-field::-webkit-calendar-picker-indicator {
     width: 14px;
     height: 14px;
     flex: 0 0 auto;
+}
+
+.identity-lock-option {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+    min-height: 48px;
+    padding: 10px;
+    border: 1px solid var(--c-border);
+    border-radius: var(--radius-control);
+    background: color-mix(in srgb, var(--c-hover-overlay) 50%, transparent);
+    cursor: pointer;
+}
+
+.identity-lock-option input {
+    flex: 0 0 auto;
+    margin-top: 2px;
+}
+
+.identity-lock-option > span {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
 }
 
 .elder-mode-modal-header {
