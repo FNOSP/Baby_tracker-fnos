@@ -69,22 +69,27 @@ jobs:
 
           test -s dist/baby-tracker.fpk
           test -s dist/SOURCE_INFO.txt
+          release_dir="${RUNNER_TEMP}/release-assets"
+          rm -rf "${release_dir}"
+          mkdir -p "${release_dir}"
+          cp dist/baby-tracker.fpk "${release_dir}/baby-tracker-${version}.fpk"
+          cp dist/SOURCE_INFO.txt "${release_dir}/SOURCE_INFO-${version}.txt"
           (
-            cd dist
-            sha256sum baby-tracker.fpk > baby-tracker.fpk.sha256
+            cd "${release_dir}"
+            sha256sum "baby-tracker-${version}.fpk" > "baby-tracker-${version}.fpk.sha256"
           )
 
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
           echo "artifact_name=baby-tracker-${version}-${GITHUB_SHA::7}" >> "${GITHUB_OUTPUT}"
-          ls -lh dist
+          ls -lh "${release_dir}"
 
       - name: Upload FPK artifact
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: ${{ steps.package.outputs.artifact_name }}
           path: |
-            dist/baby-tracker.fpk
-            dist/baby-tracker.fpk.sha256
-            dist/SOURCE_INFO.txt
+            ${{ runner.temp }}/release-assets/baby-tracker-${{ steps.package.outputs.version }}.fpk
+            ${{ runner.temp }}/release-assets/baby-tracker-${{ steps.package.outputs.version }}.fpk.sha256
+            ${{ runner.temp }}/release-assets/SOURCE_INFO-${{ steps.package.outputs.version }}.txt
           if-no-files-found: error
           retention-days: 30

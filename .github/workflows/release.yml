@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag, for example v2.3.0. Leave empty to use the Manifest version."
+        description: "Release tag, for example v2.3.5. Leave empty to use the Manifest version."
         required: false
         type: string
 
@@ -115,24 +115,31 @@ jobs:
 
       - name: Prepare release assets
         shell: bash
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
         run: |
           set -euo pipefail
           test -s dist/baby-tracker.fpk
           test -s dist/SOURCE_INFO.txt
+          release_dir="${RUNNER_TEMP}/release-assets"
+          rm -rf "${release_dir}"
+          mkdir -p "${release_dir}"
+          cp dist/baby-tracker.fpk "${release_dir}/baby-tracker-${VERSION}.fpk"
+          cp dist/SOURCE_INFO.txt "${release_dir}/SOURCE_INFO-${VERSION}.txt"
           (
-            cd dist
-            sha256sum baby-tracker.fpk > baby-tracker.fpk.sha256
+            cd "${release_dir}"
+            sha256sum "baby-tracker-${VERSION}.fpk" > "baby-tracker-${VERSION}.fpk.sha256"
           )
-          ls -lh dist
+          ls -lh "${release_dir}"
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: baby-tracker-${{ steps.release.outputs.version }}
           path: |
-            dist/baby-tracker.fpk
-            dist/baby-tracker.fpk.sha256
-            dist/SOURCE_INFO.txt
+            ${{ runner.temp }}/release-assets/baby-tracker-${{ steps.release.outputs.version }}.fpk
+            ${{ runner.temp }}/release-assets/baby-tracker-${{ steps.release.outputs.version }}.fpk.sha256
+            ${{ runner.temp }}/release-assets/SOURCE_INFO-${{ steps.release.outputs.version }}.txt
           if-no-files-found: error
 
       - name: Publish GitHub Release
@@ -143,6 +150,7 @@ jobs:
           VERSION: ${{ steps.release.outputs.version }}
         run: |
           set -euo pipefail
+          release_dir="${RUNNER_TEMP}/release-assets"
 
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             echo "Release ${TAG} already exists; assets will be updated."
@@ -161,6 +169,6 @@ jobs:
           gh release upload "${TAG}" \
             --repo "${GITHUB_REPOSITORY}" \
             --clobber \
-            dist/baby-tracker.fpk \
-            dist/baby-tracker.fpk.sha256 \
-            dist/SOURCE_INFO.txt
+            "${release_dir}/baby-tracker-${VERSION}.fpk" \
+            "${release_dir}/baby-tracker-${VERSION}.fpk.sha256" \
+            "${release_dir}/SOURCE_INFO-${VERSION}.txt"
