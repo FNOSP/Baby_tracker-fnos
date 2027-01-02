@@ -32,6 +32,7 @@
   - `allUsers`: `true`
 - 启动器在 `${TRIM_APPDEST}/app.sock` 创建 Unix Socket，并向 Go 服务传递 `BABY_TRACKER_GATEWAY_SOCKET` 和 `/app/baby-tracker` 前缀。
 - Go 服务必须只信任 Unix Socket 连接上的飞牛身份头。直接通过 TCP 访问即使携带前缀或伪造 `X-Trim-*` 请求头，也不能获得飞牛身份。
+- 飞牛网关响应必须允许被飞牛桌面窗口内嵌，不能返回 `X-Frame-Options: DENY`；直接 TCP 访问仍需返回该指令以保留防点击劫持保护。
 - 网关身份中的管理员标志是应用角色的默认权威来源。每次通过可信网关登录时，管理员身份映射为应用管理员，非管理员身份映射为普通用户；角色变化必须立即写回本地账号，不能保留旧的更高权限。只有主管理员可以在 Baby Tracker 内明确锁定管理员身份；锁定账号不随网关后续降权，解除锁定或取消管理员时恢复同步。
 - 首次由网关创建管理员时必须进入管理密码初始化流程。已有数据库不自动补建公开默认管理员。
 - 网关访问下的页面、API、CSV 导出、JSON 备份下载、PWA manifest 和服务工作线程必须使用单一 `/app/baby-tracker` 前缀，不能出现前缀重复或下载地址丢失。
@@ -89,7 +90,7 @@
 
 当前保护分布在以下检查中，修改相关实现后应确认这些检查仍然存在且能失败于回归：
 
-- `internal/app/app_test.go`：网关身份只能来自可信 Socket，网关下导出、备份、页面前缀和静态资源版本正确。
+- `internal/app/app_test.go`：网关身份只能来自可信 Socket，网关响应允许飞牛桌面嵌入且直连仍返回 `X-Frame-Options: DENY`，网关下导出、备份、页面前缀和静态资源版本正确。
 - `internal/app/config_test.go`：默认前缀与监听配置兼容。
 - `internal/app/auth_test.go`：可信网关账号角色默认在管理员与普通用户之间同步写回；显式锁定管理员身份后保留本地角色，解除锁定后恢复同步。
 - `internal/app/mcp_test.go`：网关、Unix Socket 和带前缀请求不能访问 MCP。

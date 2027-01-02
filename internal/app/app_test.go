@@ -169,6 +169,30 @@ func TestBrowserSecurityHeaders(t *testing.T) {
 	}
 }
 
+func TestGatewayResponsesAllowFnOSFrameEmbedding(t *testing.T) {
+	application := newTestApp(t)
+
+	direct := httptest.NewRequest(http.MethodGet, defaultGatewayPrefix+"/login", nil)
+	directResponse := performRequest(application, direct, nil)
+	if got := directResponse.Header().Get("X-Frame-Options"); got != "DENY" {
+		t.Fatalf("direct prefixed X-Frame-Options = %q, want DENY", got)
+	}
+
+	gateway := httptest.NewRequest(http.MethodGet, defaultGatewayPrefix+"/login", nil)
+	gateway.RemoteAddr = "unix"
+	gatewayResponse := performRequest(application, gateway, nil)
+	if gatewayResponse.Code != http.StatusOK {
+		t.Fatalf("gateway login status = %d, body = %s",
+			gatewayResponse.Code, gatewayResponse.Body.String())
+	}
+	if got := gatewayResponse.Header().Get("X-Frame-Options"); got != "" {
+		t.Fatalf("gateway X-Frame-Options = %q, want no framing restriction", got)
+	}
+	if got := gatewayResponse.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("gateway X-Content-Type-Options = %q, want nosniff", got)
+	}
+}
+
 func TestSessionSecretPersistsWithPrivatePermissions(t *testing.T) {
 	dataDir := t.TempDir()
 	first, err := loadOrCreateSessionSecret(dataDir)

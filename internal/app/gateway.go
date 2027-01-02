@@ -22,13 +22,7 @@ func (a *App) gatewayMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		prefix := normalizeGatewayPrefix(a.cfg.GatewayPrefix)
 		originalPath := path.Clean("/" + r.URL.Path)
-		trustGateway := false
-		if value, _ := r.Context().Value(gatewayConnKey{}).(bool); value {
-			trustGateway = true
-		}
-		if strings.HasPrefix(r.RemoteAddr, "@") || strings.HasPrefix(r.RemoteAddr, "unix") {
-			trustGateway = true
-		}
+		trustGateway := isTrustedGatewayConnection(r)
 
 		basePath := ""
 		gatewayPath := originalPath == prefix || strings.HasPrefix(originalPath, prefix+"/")
@@ -59,6 +53,13 @@ func (a *App) gatewayMiddleware(next http.Handler) http.Handler {
 		defer writer.finish()
 		next.ServeHTTP(writer, r)
 	})
+}
+
+func isTrustedGatewayConnection(r *http.Request) bool {
+	if value, _ := r.Context().Value(gatewayConnKey{}).(bool); value {
+		return true
+	}
+	return strings.HasPrefix(r.RemoteAddr, "@") || strings.HasPrefix(r.RemoteAddr, "unix")
 }
 
 func (a *App) appURL(r *http.Request, target string) string {
