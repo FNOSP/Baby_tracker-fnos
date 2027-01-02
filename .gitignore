@@ -16,6 +16,9 @@ tools/fnpack-*
 # JavaScript dependencies
 node_modules/
 
+# Local promotional assets
+promo-screenshots/
+
 # IDE and operating system files
 .trae/
 .vscode/
