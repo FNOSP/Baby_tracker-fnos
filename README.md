@@ -14,9 +14,9 @@ Baby Tracker 的独立飞牛 fnOS FPK 仓库。应用后端采用 Go 原生二�
 
 每个 Release 包含：
 
-- `baby-tracker.fpk`：飞牛安装包
-- `baby-tracker.fpk.sha256`：SHA256 校验文件
-- `SOURCE_INFO.txt`：对应源码提交信息
+- `baby-tracker-<版本号>.fpk`：飞牛安装包
+- `baby-tracker-<版本号>.fpk.sha256`：SHA256 校验文件
+- `SOURCE_INFO-<版本号>.txt`：对应源码提交信息
 
 ## 功能
 
@@ -159,11 +159,11 @@ MCP 可访问的数据、工具权限、网络边界和未开放功能见 [MCP �
 
 系统要求：fnOS `1.1.3100` 或更高版本。
 
-1. 从 [最新 Release](https://github.com/FNOSP/Baby_tracker-fnos/releases/latest) 下载 `baby-tracker.fpk`。
+1. 从 [最新 Release](https://github.com/FNOSP/Baby_tracker-fnos/releases/latest) 下载 `baby-tracker-2.3.5.fpk`。
 2. 在飞牛应用中心选择“手动安装”，或执行：
 
 ```bash
-appcenter-cli install-fpk ./baby-tracker.fpk
+appcenter-cli install-fpk ./baby-tracker-2.3.5.fpk
 ```
 
 3. 从飞牛桌面打开应用，使用当前飞牛账号登录并设置管理密码。
@@ -193,11 +193,11 @@ export FNOS_SIGNING_CERT=/absolute/path/to/developer.crt
 
 Release 工作流使用 `FNOS_SIGNING_KEY_BASE64` 与 `FNOS_SIGNING_CERT_BASE64` 两个 Actions Secrets，并在打包后检查 `META-INF/signature.json`、`META-INF/checksums.json` 和 `META-INF/developer.crt`。普通构建使用 `./scripts/build.sh --nosign`，生成的 FPK 仅用于本地测试。
 
-推送 `v*` 标签后，[release.yml](.github/workflows/release.yml) 会自动构建、测试并发布 FPK：
+推送 `v*` 标签后，[release.yml](.github/workflows/release.yml) 会自动构建、测试并发布带版本号的 FPK、校验文件和源码信息：
 
 ```bash
-git tag v2.3.0
-git push origin v2.3.0
+git tag v2.3.5
+git push origin v2.3.5
 ```
 
 标签版本必须与 `packaging/baby-tracker/manifest` 中的 `version` 一致。
